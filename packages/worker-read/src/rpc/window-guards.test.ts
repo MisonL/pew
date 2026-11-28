@@ -24,9 +24,7 @@ describe("RPC window guards", () => {
   const inverted: Array<[string, Handler, Record<string, unknown>]> = [
     ["usage.get", handleUsageRpc, {}],
     ["usage.getTotals", handleUsageRpc, {}],
-    ["usage.getDeviceSummary", handleUsageRpc, {}],
-    ["usage.getDeviceCostDetails", handleUsageRpc, {}],
-    ["usage.getDeviceTimeline", handleUsageRpc, {}],
+    ["usage.getDeviceUsageBundle", handleUsageRpc, {}],
     ["sessions.list", handleSessionsRpc, {}],
   ];
 
@@ -55,14 +53,14 @@ describe("RPC window guards", () => {
 
 describe("RPC granularity guard", () => {
   it("rejects an unknown granularity instead of aggregating by half-hour", async () => {
-    for (const method of ["usage.get", "usage.getDeviceTimeline"]) {
+    for (const method of ["usage.get", "usage.getDeviceUsageBundle"]) {
       const res = await handleUsageRpc(usage(method, { granularity: "bogus" }) as never, noSqlDb);
       expect(res.status, method).toBe(400);
     }
   });
 
   it("keeps per-method defaults when granularity is absent", async () => {
-    // usage.get defaults to half-hour columns, getDeviceTimeline to day
+    // usage.get defaults to half-hour columns, the device bundle to day
     // columns; the guard must not change the default shapes.
     const sqls: string[] = [];
     const db = {
@@ -70,11 +68,12 @@ describe("RPC granularity guard", () => {
       bind: vi.fn().mockReturnThis(),
       all: vi.fn().mockResolvedValue({ results: [] }),
       first: vi.fn(),
+      batch: vi.fn(async () => [{ results: [] }, { results: [] }, { results: [] }]),
     } as unknown as D1Database;
     expect((await handleUsageRpc(usage("usage.get") as never, db)).status).toBe(200);
     expect(sqls[0]).toContain("hour_start, source, model");
     sqls.length = 0;
-    expect((await handleUsageRpc(usage("usage.getDeviceTimeline") as never, db)).status).toBe(200);
-    expect(sqls[0]).toContain("date(ur.hour_start)");
+    expect((await handleUsageRpc(usage("usage.getDeviceUsageBundle") as never, db)).status).toBe(200);
+    expect(sqls.some((s) => s.includes("date(ur.hour_start)"))).toBe(true);
   });
 });
