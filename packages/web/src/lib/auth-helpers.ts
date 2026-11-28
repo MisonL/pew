@@ -31,6 +31,12 @@ export interface AuthResult {
    * Undefined on the E2E bypass path (treated as a session).
    */
   via?: "session" | "bearer";
+  /**
+   * True when the caller asked to skip the eager users.getById check; the
+   * route folds `verifyUserId` into its main read RPC instead (one round trip
+   * saved on every authenticated read).
+   */
+  deferredVerification?: boolean;
 }
 
 /**
@@ -39,7 +45,7 @@ export interface AuthResult {
  * `resolveUser` needs that distinction: a session whose user row is gone must
  * not fall through to the Bearer path, while no session at all may.
  */
-async function sessionUser(): Promise<{
+async function sessionUser(options?: { deferDbCheck?: boolean }): Promise<{
   present: boolean;
   user: AuthResult | null;
 }> {
@@ -53,6 +59,18 @@ async function sessionUser(): Promise<{
 
   const session = await auth();
   if (!session?.user?.id) return { present: false, user: null };
+
+  if (options?.deferDbCheck) {
+    return {
+      present: true,
+      user: {
+        userId: session.user.id,
+        email: session.user.email ?? undefined,
+        via: "session",
+        deferredVerification: true,
+      },
+    };
+  }
 
   const db = await getDbRead();
   const user = await db.getUserById(session.user.id);
@@ -81,12 +99,14 @@ export async function resolveSessionUser(): Promise<AuthResult | null> {
  * 2. Auth.js session
  * 3. Bearer api_key
  *
- * Returns null if not authenticated.
+ * When `deferDbCheck: true` is passed for session auth, skips the eager
+ * `users.getById` RPC so the caller can fold `verifyUserId` into its main read RPC.
  */
 export async function resolveUser(
   request: Request,
+  options?: { deferDbCheck?: boolean },
 ): Promise<AuthResult | null> {
-  const session = await sessionUser();
+  const session = await sessionUser(options);
   if (session.present) return session.user;
 
   // Bearer api_key auth

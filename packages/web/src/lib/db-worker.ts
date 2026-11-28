@@ -7,51 +7,52 @@
 
 import type { LeaderboardFilters, LeaderboardSnapshot } from "@pew/core";
 import type { DbRead } from "./db";
-import type {
-  OrgMemberAdminRow,
-  AutoRegisterTeamRow,
-  AdminCompareUserRow,
-  AdminUsageComparisonRow,
-  UserProfile,
-  UserAuth,
-  UserApiKeyAuth,
-  UserSettings,
-  UserSearchResult,
-  UserSlugOnly,
-  UserNicknameSlug,
-  OrgRow,
-  OrgWithCountRow,
-  OrgMemberRow,
-  SeasonRow,
-  SeasonDetailRow,
-  SeasonTeamRegistrationRow,
-  TeamAggRow,
-  MemberAggRow,
-  SeasonSnapshotRow,
-  SeasonMemberSnapshotRow,
-  SeasonTeamTokenRow,
-  SeasonMemberTokenRow,
-  SeasonTeamSessionStatsRow,
-  SeasonMemberSessionStatsRow,
-  SessionRecordRow,
-  DynamicPricingMetaDto,
-  SyncOutcomeDto,
-  AdminStorageUserRow,
-  UsageRecordRow,
-  UsageTotals,
-  DeviceUsageBundle,
-  HourlyProfileRow,
-  TeamRow,
-  TeamDetailRow,
-  TeamMemberRow,
-  TeamByInviteCode,
-  DeviceRow,
-  AuthCodeRow,
-  InviteCodeRow,
-  InviteCodeSimple,
-  InviteCodeById,
-  AppSettingRow,
-  UserSettingRow,
+import {
+  UserNotFoundError,
+  type OrgMemberAdminRow,
+  type AutoRegisterTeamRow,
+  type AdminCompareUserRow,
+  type AdminUsageComparisonRow,
+  type UserProfile,
+  type UserAuth,
+  type UserApiKeyAuth,
+  type UserSettings,
+  type UserSearchResult,
+  type UserSlugOnly,
+  type UserNicknameSlug,
+  type OrgRow,
+  type OrgWithCountRow,
+  type OrgMemberRow,
+  type SeasonRow,
+  type SeasonDetailRow,
+  type SeasonTeamRegistrationRow,
+  type TeamAggRow,
+  type MemberAggRow,
+  type SeasonSnapshotRow,
+  type SeasonMemberSnapshotRow,
+  type SeasonTeamTokenRow,
+  type SeasonMemberTokenRow,
+  type SeasonTeamSessionStatsRow,
+  type SeasonMemberSessionStatsRow,
+  type SessionRecordRow,
+  type DynamicPricingMetaDto,
+  type SyncOutcomeDto,
+  type AdminStorageUserRow,
+  type UsageRecordRow,
+  type UsageTotals,
+  type DeviceUsageBundle,
+  type HourlyProfileRow,
+  type TeamRow,
+  type TeamDetailRow,
+  type TeamMemberRow,
+  type TeamByInviteCode,
+  type DeviceRow,
+  type AuthCodeRow,
+  type InviteCodeRow,
+  type InviteCodeSimple,
+  type InviteCodeById,
+  type AppSettingRow,
+  type UserSettingRow,
 } from "./rpc-types";
 import type { DynamicPricingEntry } from "./pricing";
 
@@ -99,10 +100,11 @@ export function createWorkerDbRead(): DbRead {
     });
 
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(
-        (body as { error?: string }).error ?? `Worker returned ${res.status}`,
-      );
+      const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (res.status === 401 && body.code === "USER_NOT_FOUND") {
+        throw new UserNotFoundError(body.error);
+      }
+      throw new Error(body.error ?? `Worker returned ${res.status}`);
     }
 
     const body = await res.json() as { result: T };
@@ -543,6 +545,7 @@ export function createWorkerDbRead(): DbRead {
         source?: string;
         kind?: string;
         limit?: number;
+        verifyUserId?: string;
       },
     ): Promise<SessionRecordRow[]> {
       return rpc<SessionRecordRow[]>({
@@ -553,6 +556,7 @@ export function createWorkerDbRead(): DbRead {
         source: options?.source,
         kind: options?.kind,
         ...(options?.limit !== undefined && { limit: options.limit }),
+        ...(options?.verifyUserId && { verifyUserId: options.verifyUserId }),
       });
     },
 
@@ -602,6 +606,7 @@ export function createWorkerDbRead(): DbRead {
         deviceId?: string;
         granularity?: "half-hour" | "day";
         tzOffset?: number;
+        verifyUserId?: string;
       },
     ): Promise<UsageRecordRow[]> {
       return rpc<UsageRecordRow[]>({
@@ -616,6 +621,7 @@ export function createWorkerDbRead(): DbRead {
         deviceId: options?.deviceId,
         granularity: options?.granularity,
         tzOffset: options?.tzOffset,
+        ...(options?.verifyUserId && { verifyUserId: options.verifyUserId }),
       });
     },
 
@@ -639,7 +645,7 @@ export function createWorkerDbRead(): DbRead {
       userId: string,
       fromDate: string,
       toDate: string,
-      options?: { granularity?: "half-hour" | "day"; tzOffset?: number; projectAccounting?: boolean },
+      options?: { granularity?: "half-hour" | "day"; tzOffset?: number; projectAccounting?: boolean; verifyUserId?: string },
     ): Promise<DeviceUsageBundle> {
       return rpc<DeviceUsageBundle>({
         method: "usage.getDeviceUsageBundle",
@@ -649,6 +655,7 @@ export function createWorkerDbRead(): DbRead {
         ...(options?.granularity ? { granularity: options.granularity } : {}),
         ...(options?.tzOffset !== undefined ? { tzOffset: options.tzOffset } : {}),
         ...(options?.projectAccounting ? { projectAccounting: true } : {}),
+        ...(options?.verifyUserId && { verifyUserId: options.verifyUserId }),
       });
     },
 
@@ -656,7 +663,7 @@ export function createWorkerDbRead(): DbRead {
       userId: string,
       fromDate: string,
       toDate: string,
-      options?: { source?: string; deviceId?: string; tzOffset?: number },
+      options?: { source?: string; deviceId?: string; tzOffset?: number; verifyUserId?: string },
     ): Promise<HourlyProfileRow[]> {
       return rpc<HourlyProfileRow[]>({
         method: "usage.getHourlyProfile",
@@ -666,6 +673,7 @@ export function createWorkerDbRead(): DbRead {
         source: options?.source,
         deviceId: options?.deviceId,
         tzOffset: options?.tzOffset,
+        ...(options?.verifyUserId && { verifyUserId: options.verifyUserId }),
       });
     },
 
@@ -673,8 +681,12 @@ export function createWorkerDbRead(): DbRead {
     // Devices domain RPC methods
     // -------------------------------------------------------------------------
 
-    async listDevices(userId: string): Promise<DeviceRow[]> {
-      return rpc<DeviceRow[]>({ method: "devices.list", userId });
+    async listDevices(userId: string, options?: { verifyUserId?: string }): Promise<DeviceRow[]> {
+      return rpc<DeviceRow[]>({
+        method: "devices.list",
+        userId,
+        ...(options?.verifyUserId && { verifyUserId: options.verifyUserId }),
+      });
     },
 
     async checkDeviceExists(userId: string, deviceId: string): Promise<boolean> {

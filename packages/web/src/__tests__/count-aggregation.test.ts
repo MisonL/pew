@@ -8,10 +8,23 @@ import { GET as compare } from "@/app/api/admin/usage/compare/route";
 import { GET as devices } from "@/app/api/usage/by-device/route";
 import { getDbRead } from "@/lib/db";
 
-vi.mock("@/lib/db", () => ({ getDbRead: vi.fn() }));
-vi.mock("@/lib/auth-helpers", () => ({ resolveUser: vi.fn(async () => ({ userId: "u1", email: "a@test.invalid" })) }));
-vi.mock("@/lib/admin", () => ({ resolveAdmin: vi.fn(async () => ({ userId: "u1", email: "a@test.invalid" })) }));
-vi.mock("@/lib/load-pricing-map", () => ({ loadPricingMap: vi.fn(async () => ({ models: { test: { input: 0.1, output: 0.2, cached: 0.01 } }, prefixes: [], sourceDefaults: {} })) }));
+vi.mock("@/lib/db", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/db")>();
+  return { ...original, getDbRead: vi.fn() };
+});
+vi.mock("@/lib/auth-helpers", () => ({
+  resolveUser: vi.fn(async () => ({ userId: "u1", email: "a@test.invalid" })),
+}));
+vi.mock("@/lib/admin", () => ({
+  resolveAdmin: vi.fn(async () => ({ userId: "u1", email: "a@test.invalid" })),
+}));
+vi.mock("@/lib/load-pricing-map", () => ({
+  loadPricingMap: vi.fn(async () => ({
+    models: { test: { input: 0.1, output: 0.2, cached: 0.01 } },
+    prefixes: [],
+    sourceDefaults: {},
+  })),
+}));
 
 let db: ReturnType<typeof createMockDbRead>;
 beforeEach(() => {

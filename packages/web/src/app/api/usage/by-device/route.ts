@@ -18,7 +18,7 @@ import { resolveUser } from "@/lib/auth-helpers";
 import { unauthorizedResponse } from "@/lib/api-responses";
 import { jsonResponse } from "@/lib/json-response";
 import { parseBoundedInt } from "@/lib/query-params";
-import { getDbRead } from "@/lib/db";
+import { getDbRead, UserNotFoundError } from "@/lib/db";
 import { loadPricingMap } from "@/lib/load-pricing-map";
 import { dateParamToIso, isBareDate, isDateParam, isInvertedRange } from "@/lib/date-params";
 import { checkAuthenticatedReadRateLimit } from "@/lib/rate-limit";
@@ -61,7 +61,7 @@ function parseDateRange(fromParam: string | null, toParam: string | null) {
 
 export async function GET(request: Request) {
   // 1. Authenticate
-  const authResult = await resolveUser(request);
+  const authResult = await resolveUser(request, { deferDbCheck: true });
   if (!authResult) {
     return unauthorizedResponse();
   }
@@ -160,6 +160,7 @@ export async function GET(request: Request) {
           granularity,
           tzOffset,
           projectAccounting: projectDeviceAccounting,
+          ...(authResult.deferredVerification && { verifyUserId: userId }),
         }),
         loadPricingMap(db),
       ]);
@@ -237,6 +238,9 @@ export async function GET(request: Request) {
 
     return jsonResponse(request, { devices, timeline, deviceDetails });
   } catch (err) {
+    if (err instanceof UserNotFoundError) {
+      return unauthorizedResponse();
+    }
     console.error("Failed to query by-device usage:", err);
     return NextResponse.json(
       { error: "Failed to query by-device usage data" },
