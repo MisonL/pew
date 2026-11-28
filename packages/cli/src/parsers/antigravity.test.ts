@@ -227,6 +227,26 @@ describe("Antigravity private SQLite snapshot", () => {
     expect(unsupported.failed).toEqual(["conversation.db"]);
   });
 
+  it("isolates a database whose fingerprint cannot be read instead of aborting the source", async () => {
+    // The pre-read fingerprint pass reads every file too. An EACCES there used
+    // to escape the per-file isolation (which only wrapped readDatabase) and
+    // abort the whole source, so a permission problem on one file blocked the
+    // readable files' new usage from ever uploading.
+    const f = await fixture();
+    f.step(1, metadata(1_700_000_000, { 2: 10, 3: 5 }));
+    f.gen(70, [1]);
+    await chmod(f.path, 0o000);
+    try {
+      const result = await readAntigravitySource(f.root);
+      expect(result.failed).toEqual(["conversation.db"]);
+      expect(result.skipped.files).toBe(1);
+      expect(result.deltas).toEqual([]);
+      expect(result.dbCount).toBe(1);
+    } finally {
+      await chmod(f.path, 0o644);
+    }
+  });
+
   it("rejects conflicting actual model names for the same usage step", async () => {
     const f = await fixture();
     f.step(1, metadata(1_700_000_000, { 2: 10, 3: 5 }));

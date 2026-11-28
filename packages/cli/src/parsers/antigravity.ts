@@ -295,14 +295,33 @@ export async function readAntigravitySource(
   const names = (await readdir(rootDir)).filter((name) => name.endsWith(".db")).sort();
   const deltas: ParsedDelta[] = [];
   const snapshots: SessionSnapshot[] = [];
-  const failed: string[] = [];
   const skipped = { steps: 0, sessions: 0, files: 0 };
   const signatures = new Map<string, Array<string | null>>();
   const snapshotAt = new Date().toISOString();
+  const failedNames = new Set<string>();
+  // One unreadable database must cost that database, not the source: when the
+  // whole read threw, the caller preserved every previous record, so the
+  // readable files' new usage never uploaded while the bad file sat on disk.
+  // A file that changed under us is different — the scan is not a snapshot of
+  // anything and the next sync must retry it.
+  const structural = (err: unknown) => {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    return code === "ENOENT" || err instanceof Error &&
+      (err.message.startsWith("Unstable Antigravity") || err.message.includes("regular file"));
+  };
   for (const name of names) {
-    signatures.set(name, await Promise.all([fingerprint(join(rootDir, name)), fingerprint(join(rootDir, `${name}-wal`))]));
+    try {
+      signatures.set(name, await Promise.all([fingerprint(join(rootDir, name)), fingerprint(join(rootDir, `${name}-wal`))]));
+    } catch (err) {
+      // The fingerprint pass reads each file too (EACCES, EBUSY); isolating
+      // only readDatabase left a permission failure aborting the whole source.
+      if (structural(err)) throw err;
+      failedNames.add(name);
+      skipped.files += 1;
+    }
   }
   for (const name of names) {
+    if (failedNames.has(name)) continue;
     try {
       const result = await readDatabase(join(rootDir, name), opener, snapshotAt, signatures.get(name) as Array<string | null>);
       appendAll(deltas, result.deltas);
@@ -310,24 +329,19 @@ export async function readAntigravitySource(
       skipped.steps += result.skipped.steps;
       skipped.sessions += result.skipped.sessions;
     } catch (err) {
-      // One unreadable database must cost that database, not the source: when
-      // the whole read threw, the caller preserved every previous record, so
-      // the readable files' new usage never uploaded while the bad file sat on
-      // disk. A file that changed under us is different — the scan is not a
-      // snapshot of anything and the next sync must retry it.
-      const code = (err as NodeJS.ErrnoException | undefined)?.code;
-      if (code === "ENOENT" || err instanceof Error && (err.message.startsWith("Unstable Antigravity") || err.message.includes("regular file"))) throw err;
-      failed.push(name);
+      if (structural(err)) throw err;
+      failedNames.add(name);
       skipped.files += 1;
     }
   }
   const current = (await readdir(rootDir)).filter((name) => name.endsWith(".db")).sort();
   if (JSON.stringify(current) !== JSON.stringify(names)) throw new Error("Unstable Antigravity source discovery");
   for (const name of names) {
+    if (failedNames.has(name)) continue;
     for (const [index, suffix] of ["", "-wal"].entries()) {
       const file = await fingerprint(join(rootDir, `${name}${suffix}`));
       if (file !== signatures.get(name)?.[index]) throw new Error("Unstable Antigravity source snapshot");
     }
   }
-  return { deltas, snapshots, dbCount: names.length, failed, skipped };
+  return { deltas, snapshots, dbCount: names.length, failed: names.filter((name) => failedNames.has(name)), skipped };
 }
