@@ -4,7 +4,7 @@
  * Handles all usage-related read queries with typed interfaces.
  */
 
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, D1Result } from "@cloudflare/workers-types";
 import { displayCounters, type AccountedCounts } from "@pew/core";
 import { ACCOUNTED_USAGE_SQL } from "./accounting";
 import { isInvertedWindow, isValidGranularity, isValidOptionalFilter, normalizeWindowDate, normalizeWindowDateUpper } from "./filters";
@@ -113,15 +113,6 @@ export interface GetUsageRequest {
   tzOffset?: number;
 }
 
-export interface GetDeviceSummaryRequest {
-  method: "usage.getDeviceSummary";
-  userId: string;
-  fromDate: string;
-  toDate: string;
-  /** See GetUsageRequest.projectAccounting. */
-  projectAccounting?: boolean;
-}
-
 /**
  * The counters-only aggregate behind `/api/usage?summaryOnly=1`: pages that
  * render a handful of totals were downloading the whole per-bucket record set
@@ -146,15 +137,8 @@ export interface UsageTotals {
   approximate_tokens: number;
 }
 
-export interface GetDeviceCostDetailsRequest {
-  method: "usage.getDeviceCostDetails";
-  userId: string;
-  fromDate: string;
-  toDate: string;
-}
-
-export interface GetDeviceTimelineRequest {
-  method: "usage.getDeviceTimeline";
+export interface GetDeviceUsageBundleRequest {
+  method: "usage.getDeviceUsageBundle";
   userId: string;
   fromDate: string;
   toDate: string;
@@ -177,9 +161,7 @@ export interface GetHourlyProfileRequest {
 export type UsageRpcRequest =
   | GetUsageRequest
   | GetUsageTotalsRequest
-  | GetDeviceSummaryRequest
-  | GetDeviceCostDetailsRequest
-  | GetDeviceTimelineRequest
+  | GetDeviceUsageBundleRequest
   | GetHourlyProfileRequest;
 
 // ---------------------------------------------------------------------------
@@ -383,106 +365,8 @@ async function handleGetUsageTotals(
   });
 }
 
-async function handleGetDeviceSummary(
-  req: GetDeviceSummaryRequest,
-  db: D1Database
-): Promise<Response> {
-  // Reject non-string/structurally invalid bounds before they reach a D1
-  // bind (a number compares as a different SQLite type and silently empties
-  // the filter), then canonicalize a bare day to the instant SQL compares.
-  const fromDate = normalizeWindowDate(req.fromDate);
-  const toDate = normalizeWindowDateUpper(req.toDate);
-  if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
-    return Response.json(
-      { error: "userId, fromDate, and toDate are required" },
-      { status: 400 }
-    );
-  }
-
-  if (isInvertedWindow(fromDate, toDate)) {
-    return Response.json(
-      { error: "fromDate must not be after toDate" },
-      { status: 400 }
-    );
-  }
-
-  const results = await db
-    .prepare(
-      `SELECT
-        ur.device_id,
-        da.alias,
-        -- Epoch-first: pre-canonicalization rows may carry a non-UTC offset
-        -- (live.ts already orders by julianday for the same reason), and a
-        -- text MIN/MAX would call '...+08:00' later than a newer UTC hour.
-        strftime('%Y-%m-%dT%H:%M:%fZ', MIN(julianday(ur.hour_start))) AS first_seen,
-        strftime('%Y-%m-%dT%H:%M:%fZ', MAX(julianday(ur.hour_start))) AS last_seen,
-        SUM(ur.total_tokens) AS total_tokens,
-        SUM(ur.input_tokens) AS input_tokens,
-        SUM(ur.output_tokens) AS output_tokens,
-        SUM(ur.cached_input_tokens) AS cached_input_tokens,
-        SUM(ur.reasoning_output_tokens) AS reasoning_output_tokens,
-        ur.accounting_json, COUNT(*) AS accounting_count,
-        GROUP_CONCAT(DISTINCT ur.source) AS sources,
-        GROUP_CONCAT(DISTINCT ur.model) AS models
-      FROM (${ACCOUNTED_USAGE_SQL}) ur
-      LEFT JOIN device_aliases da
-        ON da.user_id = ur.user_id AND da.device_id = ur.device_id
-      GROUP BY ur.device_id, ur.accounting_json
-      ORDER BY total_tokens DESC, ur.device_id, ur.accounting_json`
-    )
-    .bind(req.userId, fromDate, toDate)
-    .all<DeviceSummaryRow>();
-
-  const rows = mergeUsageRows(results.results, ["device_id"]);
-  const sorted = rows.sort((a, b) => b.total_tokens - a.total_tokens);
-  return Response.json({ result: req.projectAccounting ? sorted.map(projectCounters) : sorted });
-}
-
-async function handleGetDeviceCostDetails(
-  req: GetDeviceCostDetailsRequest,
-  db: D1Database
-): Promise<Response> {
-  // Reject non-string/structurally invalid bounds before they reach a D1
-  // bind (a number compares as a different SQLite type and silently empties
-  // the filter), then canonicalize a bare day to the instant SQL compares.
-  const fromDate = normalizeWindowDate(req.fromDate);
-  const toDate = normalizeWindowDateUpper(req.toDate);
-  if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
-    return Response.json(
-      { error: "userId, fromDate, and toDate are required" },
-      { status: 400 }
-    );
-  }
-
-  if (isInvertedWindow(fromDate, toDate)) {
-    return Response.json(
-      { error: "fromDate must not be after toDate" },
-      { status: 400 }
-    );
-  }
-
-  const results = await db
-    .prepare(
-      `SELECT
-        ur.device_id,
-        ur.source,
-        ur.model,
-        SUM(ur.input_tokens) AS input_tokens,
-        SUM(ur.output_tokens) AS output_tokens,
-        SUM(ur.cached_input_tokens) AS cached_input_tokens,
-        SUM(ur.reasoning_output_tokens) AS reasoning_output_tokens,
-        ur.accounting_json, COUNT(*) AS accounting_count
-      FROM (${ACCOUNTED_USAGE_SQL}) ur
-      GROUP BY ur.device_id, ur.source, ur.model, ur.accounting_json`
-    )
-    .bind(req.userId, fromDate, toDate)
-    .all<CostDetailRow>();
-
-  return Response.json({ result: mergeUsageRows(results.results, ["device_id", "source", "model"]) });
-}
-
-async function handleGetDeviceTimeline(
-  req: GetDeviceTimelineRequest,
+async function handleGetDeviceUsageBundle(
+  req: GetDeviceUsageBundleRequest,
   db: D1Database
 ): Promise<Response> {
   // Reject non-string/structurally invalid bounds before they reach a D1
@@ -537,29 +421,84 @@ async function handleGetDeviceTimeline(
     groupBy = "ur.hour_start, ur.device_id";
   }
 
-  const sql = `
-    SELECT
-      ${dateExpr} AS date,
-      ur.device_id,
-      SUM(ur.total_tokens) AS total_tokens,
-      SUM(ur.input_tokens) AS input_tokens,
-      SUM(ur.output_tokens) AS output_tokens,
-      SUM(ur.cached_input_tokens) AS cached_input_tokens,
-      SUM(ur.reasoning_output_tokens) AS reasoning_output_tokens,
-      ur.accounting_json, COUNT(*) AS accounting_count
-    FROM (${ACCOUNTED_USAGE_SQL}) ur
-    GROUP BY ${groupBy}, ur.accounting_json
-    ORDER BY date ASC, ur.device_id, ur.accounting_json
-  `;
+  const summaryStmt = db
+    .prepare(
+      `SELECT
+        ur.device_id,
+        da.alias,
+        -- Epoch-first: pre-canonicalization rows may carry a non-UTC offset
+        -- (live.ts already orders by julianday for the same reason), and a
+        -- text MIN/MAX would call '...+08:00' later than a newer UTC hour.
+        strftime('%Y-%m-%dT%H:%M:%fZ', MIN(julianday(ur.hour_start))) AS first_seen,
+        strftime('%Y-%m-%dT%H:%M:%fZ', MAX(julianday(ur.hour_start))) AS last_seen,
+        SUM(ur.total_tokens) AS total_tokens,
+        SUM(ur.input_tokens) AS input_tokens,
+        SUM(ur.output_tokens) AS output_tokens,
+        SUM(ur.cached_input_tokens) AS cached_input_tokens,
+        SUM(ur.reasoning_output_tokens) AS reasoning_output_tokens,
+        ur.accounting_json, COUNT(*) AS accounting_count,
+        GROUP_CONCAT(DISTINCT ur.source) AS sources,
+        GROUP_CONCAT(DISTINCT ur.model) AS models
+      FROM (${ACCOUNTED_USAGE_SQL}) ur
+      LEFT JOIN device_aliases da
+        ON da.user_id = ur.user_id AND da.device_id = ur.device_id
+      GROUP BY ur.device_id, ur.accounting_json`,
+    )
+    .bind(req.userId, fromDate, toDate);
 
-  const results = await db
-    .prepare(sql)
-    .bind(...tzParams, req.userId, fromDate, toDate)
-    .all<TimelineRow>();
+  const costDetailsStmt = db
+    .prepare(
+      `SELECT
+        ur.device_id,
+        ur.source,
+        ur.model,
+        SUM(ur.input_tokens) AS input_tokens,
+        SUM(ur.output_tokens) AS output_tokens,
+        SUM(ur.cached_input_tokens) AS cached_input_tokens,
+        SUM(ur.reasoning_output_tokens) AS reasoning_output_tokens,
+        ur.accounting_json, COUNT(*) AS accounting_count
+      FROM (${ACCOUNTED_USAGE_SQL}) ur
+      GROUP BY ur.device_id, ur.source, ur.model, ur.accounting_json`,
+    )
+    .bind(req.userId, fromDate, toDate);
 
-  const rows = mergeUsageRows(results.results, ["date", "device_id"]);
-  const sorted = rows.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
-  return Response.json({ result: req.projectAccounting ? sorted.map(projectCounters) : sorted });
+  const timelineStmt = db
+    .prepare(
+      `SELECT
+        ${dateExpr} AS date,
+        ur.device_id,
+        SUM(ur.total_tokens) AS total_tokens,
+        SUM(ur.input_tokens) AS input_tokens,
+        SUM(ur.output_tokens) AS output_tokens,
+        SUM(ur.cached_input_tokens) AS cached_input_tokens,
+        SUM(ur.reasoning_output_tokens) AS reasoning_output_tokens,
+        ur.accounting_json, COUNT(*) AS accounting_count
+      FROM (${ACCOUNTED_USAGE_SQL}) ur
+      GROUP BY ${groupBy}, ur.accounting_json`,
+    )
+    .bind(...tzParams, req.userId, fromDate, toDate);
+
+  const [summaryRes, costDetailsRes, timelineRes] = (await db.batch([
+    summaryStmt,
+    costDetailsStmt,
+    timelineStmt,
+  ])) as [D1Result<DeviceSummaryRow>, D1Result<CostDetailRow>, D1Result<TimelineRow>];
+
+  const summary = mergeUsageRows(summaryRes.results, ["device_id"]).sort(
+    (a, b) => b.total_tokens - a.total_tokens || a.device_id.localeCompare(b.device_id),
+  );
+  const costDetails = mergeUsageRows(costDetailsRes.results, ["device_id", "source", "model"]);
+  const timeline = mergeUsageRows(timelineRes.results, ["date", "device_id"]).sort(
+    (a, b) => Date.parse(a.date) - Date.parse(b.date) || a.device_id.localeCompare(b.device_id),
+  );
+
+  return Response.json({
+    result: {
+      summary: req.projectAccounting ? summary.map(projectCounters) : summary,
+      costDetails,
+      timeline: req.projectAccounting ? timeline.map(projectCounters) : timeline,
+    },
+  });
 }
 
 async function handleGetHourlyProfile(
@@ -624,12 +563,8 @@ export async function handleUsageRpc(
       return handleGetUsage(request, db);
     case "usage.getTotals":
       return handleGetUsageTotals(request, db);
-    case "usage.getDeviceSummary":
-      return handleGetDeviceSummary(request, db);
-    case "usage.getDeviceCostDetails":
-      return handleGetDeviceCostDetails(request, db);
-    case "usage.getDeviceTimeline":
-      return handleGetDeviceTimeline(request, db);
+    case "usage.getDeviceUsageBundle":
+      return handleGetDeviceUsageBundle(request, db);
     case "usage.getHourlyProfile":
       return handleGetHourlyProfile(request, db);
     default:

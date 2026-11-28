@@ -148,18 +148,21 @@ export async function GET(request: Request) {
   const db = await getDbRead();
 
   try {
-    // Four independent reads. Awaiting them in sequence costs four round
-    // trips where one does, and this route backs the heaviest pages. The
-    // modes that drop the per-device annotations ask the read Worker to
-    // project them: the same function, but the ~11 MB of reconciliation
-    // evidence for an all-time window never leaves the Worker.
+    // The read Worker runs the three device queries as one D1 batch; this
+    // route awaits that bundle and the pricing load in parallel. The modes
+    // that drop the per-device annotations ask the read Worker to project
+    // them: the same function, but the ~11 MB of reconciliation evidence for
+    // an all-time window never leaves the Worker.
     const projectDeviceAccounting = !includeDeviceAccounting;
-    const [summaryRows, costRows, timelineRows, pricingMap] = await Promise.all([
-      db.getDeviceSummary(userId, fromDate, toDate, { projectAccounting: projectDeviceAccounting }),
-      db.getDeviceCostDetails(userId, fromDate, toDate),
-      db.getDeviceTimeline(userId, fromDate, toDate, { granularity, tzOffset, projectAccounting: projectDeviceAccounting }),
-      loadPricingMap(db),
-    ]);
+    const [{ summary: summaryRows, costDetails: costRows, timeline: timelineRows }, pricingMap] =
+      await Promise.all([
+        db.getDeviceUsageBundle(userId, fromDate, toDate, {
+          granularity,
+          tzOffset,
+          projectAccounting: projectDeviceAccounting,
+        }),
+        loadPricingMap(db),
+      ]);
 
     // 5. Compute estimated_cost per device from cost detail rows
     const costByDevice = new Map<string, { total: number; complete: boolean }>();

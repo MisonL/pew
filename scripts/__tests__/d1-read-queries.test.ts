@@ -100,19 +100,22 @@ describe("D1 read queries against real SQLite", () => {
   it.each([
     { method: "usage.get", granularity: "half-hour" },
     { method: "usage.get", granularity: "day", tzOffset: -480, source: "codex", deviceId: "d1" },
-    { method: "usage.getDeviceSummary" },
-    { method: "usage.getDeviceCostDetails" },
-    { method: "usage.getDeviceTimeline", granularity: "day", tzOffset: -480 },
+    { method: "usage.getDeviceUsageBundle", granularity: "day", tzOffset: -480 },
   ] as const)("preserves accounting and uses user/time indexes for $method $granularity", async (options) => {
     const req: UsageRpcRequest = { ...options, userId: "u1", fromDate, toDate };
     const body = await (await handleUsageRpc(req, db)).json();
-    const totals = body.result.reduce((n: number, r: { input_tokens: number; cached_input_tokens: number; output_tokens: number; reasoning_output_tokens: number }) =>
-      n + r.input_tokens + r.cached_input_tokens + r.output_tokens + r.reasoning_output_tokens, 0);
-    expect(totals).toBe("deviceId" in options ? 83 : 183);
-    const annotations = body.result.flatMap((r: { accounting?: unknown[] }) => r.accounting ?? []);
-    const reference = withAccounting(sqlite.prepare("SELECT json_group_array(json(accounting_json)) AS accounting_json FROM usage_totals WHERE user_id='u1' AND device_id='d1' AND hour_start >= ? AND hour_start < ?").get(fromDate, toDate) as { accounting_json: string });
-    expect(annotations).toEqual(expect.arrayContaining(reference.accounting!));
-    expect(annotations).toHaveLength(2);
+    const datasets = options.method === "usage.getDeviceUsageBundle"
+      ? [body.result.summary, body.result.costDetails, body.result.timeline]
+      : [body.result];
+    for (const rows of datasets) {
+      const totals = rows.reduce((n: number, r: { input_tokens: number; cached_input_tokens: number; output_tokens: number; reasoning_output_tokens: number }) =>
+        n + r.input_tokens + r.cached_input_tokens + r.output_tokens + r.reasoning_output_tokens, 0);
+      expect(totals).toBe("deviceId" in options ? 83 : 183);
+      const annotations = rows.flatMap((r: { accounting?: unknown[] }) => r.accounting ?? []);
+      const reference = withAccounting(sqlite.prepare("SELECT json_group_array(json(accounting_json)) AS accounting_json FROM usage_totals WHERE user_id='u1' AND device_id='d1' AND hour_start >= ? AND hour_start < ?").get(fromDate, toDate) as { accounting_json: string });
+      expect(annotations).toEqual(expect.arrayContaining(reference.accounting!));
+      expect(annotations).toHaveLength(2);
+    }
     const { sql, params } = queries[0];
     const plan = JSON.stringify(sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params as never[]));
     expect(plan).toContain("SEARCH usage_records USING INDEX idx_usage_user_time");
@@ -274,8 +277,9 @@ describe("D1 read queries against real SQLite", () => {
       INSERT INTO usage_details(user_id,device_id,source,model,hour_start,event_id,evidence_snapshot_seq,details_version,source_revision,parser_revision,detail_revision,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,groups_json)
       VALUES ('u1','d3','codex','m9','${fromDate}','',NULL,1,1,1,1,300,600,90,10,1000,'${JSON.stringify([group])}');`);
 
-    const compare = async (request: Record<string, unknown>, pick: (rows: Array<Record<string, unknown>>) => Record<string, unknown> | undefined) => {
-      const annotated = (await (await handleUsageRpc({ ...request } as never, db)).json()).result;
+    const compare = async (pick: (result: { summary: Array<Record<string, unknown>>; timeline: Array<Record<string, unknown>> }) => Record<string, unknown> | undefined) => {
+      const request = { method: "usage.getDeviceUsageBundle", userId: "u1", fromDate, toDate };
+      const annotated = (await (await handleUsageRpc(request as never, db)).json()).result;
       const projected = (await (await handleUsageRpc({ ...request, projectAccounting: true } as never, db)).json()).result;
       const full = pick(annotated)!; const lean = pick(projected)!;
       expect(full.accounting).toBeDefined();
@@ -287,14 +291,12 @@ describe("D1 read queries against real SQLite", () => {
       return lean;
     };
 
-    const byDevice = (rows: Array<Record<string, unknown>>) => rows.find((r) => r.device_id === "d3");
-    const summary = await compare({ method: "usage.getDeviceSummary", userId: "u1", fromDate, toDate }, byDevice);
+    const summary = await compare((r) => r.summary.find((row) => row.device_id === "d3"));
     expect(summary.input_tokens).toBe(400);
     expect(summary.cached_input_tokens).toBe(500);
     expect(summary.total_tokens).toBe(1000);
 
-    const byDay = (rows: Array<Record<string, unknown>>) => rows.find((r) => r.device_id === "d3" && r.date === "2026-09-01");
-    const timeline = await compare({ method: "usage.getDeviceTimeline", userId: "u1", fromDate, toDate }, byDay);
+    const timeline = await compare((r) => r.timeline.find((row) => row.device_id === "d3" && row.date === "2026-09-01"));
     const counters = ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"];
     expect(Object.fromEntries(counters.map((f) => [f, timeline[f]]))).toEqual(Object.fromEntries(counters.map((f) => [f, summary[f]])));
 

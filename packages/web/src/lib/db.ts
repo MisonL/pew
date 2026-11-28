@@ -38,9 +38,7 @@ import type {
   AdminStorageUserRow,
   UsageRecordRow,
   UsageTotals,
-  UsageDeviceSummaryRow,
-  UsageCostDetailRow,
-  UsageDeviceTimelineRow,
+  DeviceUsageBundle,
   HourlyProfileRow,
   TeamRow,
   TeamDetailRow,
@@ -353,28 +351,13 @@ export interface DbRead {
     options?: { source?: string; deviceId?: string },
   ): Promise<UsageTotals>;
 
-  /** Get device summary for by-device usage */
-  getDeviceSummary(
-    userId: string,
-    fromDate: string,
-    toDate: string,
-    options?: { projectAccounting?: boolean },
-  ): Promise<UsageDeviceSummaryRow[]>;
-
-  /** Get cost details for by-device pricing calculation */
-  getDeviceCostDetails(
-    userId: string,
-    fromDate: string,
-    toDate: string,
-  ): Promise<UsageCostDetailRow[]>;
-
-  /** Get device timeline for by-device charting */
-  getDeviceTimeline(
+  /** Get bundle device summary, cost details, and timeline in one round trip */
+  getDeviceUsageBundle(
     userId: string,
     fromDate: string,
     toDate: string,
     options?: { granularity?: "half-hour" | "day"; tzOffset?: number; projectAccounting?: boolean },
-  ): Promise<UsageDeviceTimelineRow[]>;
+  ): Promise<DeviceUsageBundle>;
 
   /** Get 24-hour weekday/weekend token totals */
   getHourlyProfile(

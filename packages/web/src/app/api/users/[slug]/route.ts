@@ -188,18 +188,25 @@ export async function GET(
     );
   }
 
-  // 4. Execute query via RPC
+  // 4. Execute usage and first-seen RPCs in parallel
   try {
-    const records = !includeRecords ? [] : await db.getUsageRecords(
-      user.id,
-      fromDate.toISOString(),
-      toDate.toISOString(),
-      {
-        ...(sourceFilter && { source: sourceFilter }),
-        granularity: "day",
-        tzOffset,
-      },
-    );
+    // The earliest-record lookup is unfiltered by date range and non-critical:
+    // a failure degrades to a null "member since" rather than failing the page.
+    const [records, firstSeen] = await Promise.all([
+      includeRecords
+        ? db.getUsageRecords(user.id, fromDate.toISOString(), toDate.toISOString(), {
+            ...(sourceFilter && { source: sourceFilter }),
+            granularity: "day",
+            tzOffset,
+          })
+        : Promise.resolve([] as Awaited<ReturnType<typeof db.getUsageRecords>>),
+      Promise.resolve()
+        .then(() => db.getUserFirstSeen(user.id))
+        .then(
+          (v) => v ?? null,
+          () => null,
+        ),
+    ]);
 
     // Compute summary
     const summary = records.reduce(
@@ -219,14 +226,6 @@ export async function GET(
         total_tokens: 0,
       },
     );
-
-    // Query earliest usage record (unfiltered by date range)
-    let firstSeen: string | null = null;
-    try {
-      firstSeen = await db.getUserFirstSeen(user.id);
-    } catch {
-      // Non-critical — graceful fallthrough
-    }
 
     return jsonResponse(request, {
       user: {

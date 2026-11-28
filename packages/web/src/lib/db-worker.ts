@@ -39,9 +39,7 @@ import type {
   AdminStorageUserRow,
   UsageRecordRow,
   UsageTotals,
-  UsageDeviceSummaryRow,
-  UsageCostDetailRow,
-  UsageDeviceTimelineRow,
+  DeviceUsageBundle,
   HourlyProfileRow,
   TeamRow,
   TeamDetailRow,
@@ -637,47 +635,19 @@ export function createWorkerDbRead(): DbRead {
       });
     },
 
-    async getDeviceSummary(
-      userId: string,
-      fromDate: string,
-      toDate: string,
-      options?: { projectAccounting?: boolean },
-    ): Promise<UsageDeviceSummaryRow[]> {
-      return rpc<UsageDeviceSummaryRow[]>({
-        method: "usage.getDeviceSummary",
-        userId,
-        fromDate,
-        toDate,
-        ...(options?.projectAccounting ? { projectAccounting: true } : {}),
-      });
-    },
-
-    async getDeviceCostDetails(
-      userId: string,
-      fromDate: string,
-      toDate: string,
-    ): Promise<UsageCostDetailRow[]> {
-      return rpc<UsageCostDetailRow[]>({
-        method: "usage.getDeviceCostDetails",
-        userId,
-        fromDate,
-        toDate,
-      });
-    },
-
-    async getDeviceTimeline(
+    async getDeviceUsageBundle(
       userId: string,
       fromDate: string,
       toDate: string,
       options?: { granularity?: "half-hour" | "day"; tzOffset?: number; projectAccounting?: boolean },
-    ): Promise<UsageDeviceTimelineRow[]> {
-      return rpc<UsageDeviceTimelineRow[]>({
-        method: "usage.getDeviceTimeline",
+    ): Promise<DeviceUsageBundle> {
+      return rpc<DeviceUsageBundle>({
+        method: "usage.getDeviceUsageBundle",
         userId,
         fromDate,
         toDate,
-        ...(options?.granularity && { granularity: options.granularity }),
-        tzOffset: options?.tzOffset,
+        ...(options?.granularity ? { granularity: options.granularity } : {}),
+        ...(options?.tzOffset !== undefined ? { tzOffset: options.tzOffset } : {}),
         ...(options?.projectAccounting ? { projectAccounting: true } : {}),
       });
     },
