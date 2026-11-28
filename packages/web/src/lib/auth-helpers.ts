@@ -37,6 +37,7 @@ export interface AuthResult {
    * saved on every authenticated read).
    */
   deferredVerification?: boolean;
+  cliUpgradeNoticeSeenAt?: string | null;
 }
 
 /**
@@ -76,7 +77,16 @@ async function sessionUser(options?: { deferDbCheck?: boolean }): Promise<{
   const user = await db.getUserById(session.user.id);
   return {
     present: true,
-    user: user ? { userId: user.id, email: user.email, via: "session" } : null,
+    user: user
+      ? {
+          userId: user.id,
+          email: user.email,
+          via: "session",
+          ...(user.cli_upgrade_notice_seen_at !== undefined && {
+            cliUpgradeNoticeSeenAt: user.cli_upgrade_notice_seen_at,
+          }),
+        }
+      : null,
   };
 }
 
