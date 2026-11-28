@@ -48,7 +48,9 @@ export function UsageBreakdownCharts({ records, from, to, start, end, tzOffset, 
   // accounting annotations are another ~99% — for an all-time window the two
   // together are 15.6 MB of a 15.6 MB response. Without them the server
   // returns the same counted values already split, so the charts are identical.
-  const devices = useDeviceData({ from, to, includeDetails: false, includeAccounting: false });
+  // The device timeline is only read by the "device" dimension, so the fetch
+  // stays off until that tab is selected.
+  const devices = useDeviceData({ from, to, includeDetails: false, includeAccounting: false, enabled: dimension === "device" });
   const breakdown = useMemo(() => toUsageBreakdown(records, devices.data?.timeline ?? [], dimension, { start, end }, tzOffset),
     [records, devices.data, dimension, start, end, tzOffset]);
   const labels = useMemo(() => buildDeviceLabelMap(devices.data?.devices ?? []), [devices.data]);

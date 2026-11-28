@@ -5,12 +5,13 @@ import { ArrowDownToLine, ArrowUpFromLine, DollarSign, Gauge, TrendingUp, Zap, t
 import { Button } from "@nocoo/basalt/components/button";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { useUsageData, toHeatmapData, toDailyPoints, type DailyPoint } from "@/hooks/use-usage-data";
+import { useHourlyProfile } from "@/hooks/use-hourly-profile";
 import { useTzOffset } from "@/hooks/use-tz-offset";
 import { usePricingMap, formatCost } from "@/hooks/use-pricing";
 import { summarizeAccounting } from "@/lib/accounting";
 import type { UsageDimension } from "@/lib/usage-breakdown";
 import { computeTotalCost, toDailyCostPoints, computeCacheSavings, forecastMonthlyCost, toDailyCacheRates, type DailyCostPoint, type DailyCacheRate } from "@/lib/cost-helpers";
-import { compareWeekdayWeekend, computeMoMGrowth, computeWoWGrowth, toHourlyWeekdayWeekend } from "@/lib/usage-helpers";
+import { compareWeekdayWeekend, computeMoMGrowth, computeWoWGrowth, toHourlyWeekdayWeekendFromProfile } from "@/lib/usage-helpers";
 import { fillDateRange, getLocalToday, OVERVIEW_PERIOD_OPTIONS, periodLabel, periodToUtcRange, type Period } from "@/lib/date-helpers";
 import { formatTokens } from "@/lib/utils";
 import { StatCard, StatGrid } from "@/components/dashboard/stat-card";
@@ -81,13 +82,19 @@ export default function DashboardPage() {
 
   // Week/month comparisons and the forecast need calendar windows that can
   // extend before the selected period (e.g. a 14-day window asks for the
-  // whole previous week). Only the all-time view is guaranteed to contain
-  // them, so the extra fetches stay enabled for shorter periods.
-  const halfHourData = useUsageData({ from: range.from, to: range.to, granularity: "half-hour", derived: false });
-  const wowData = useUsageData({ days: 14, granularity: "half-hour", enabled: !allTime, derived: false });
-  const momData = useUsageData({ days: 62, granularity: "half-hour", enabled: !allTime, derived: false });
-  const comparisonLoading = wowData.loading || momData.loading;
-  const comparisonError = wowData.error ?? momData.error;
+  // whole previous week). The main query covers them for the all-time and
+  // 3m/6m views; shorter periods fetch one day-granularity 62-day window
+  // (day rows carry the same counted totals with ~48x fewer rows than the
+  // half-hour window this replaced).
+  const hourlyProfile = useHourlyProfile({ from: range.from, to: range.to });
+  const momData = useUsageData({
+    days: 62,
+    granularity: "day",
+    derived: false,
+    enabled: !allTime && period !== "6m" && period !== "3m",
+  });
+  const comparisonLoading = momData.loading;
+  const comparisonError = momData.error;
 
   const accounting = useMemo(() => summarizeAccounting(records), [records]);
   const yearTotalTokens = useMemo(() => summarizeAccounting(yearRecords).totalTokens, [yearRecords]);
@@ -112,26 +119,35 @@ export default function DashboardPage() {
   }, [records, tzOffset, firstDay, today]);
 
   // Comparisons and the monthly forecast retain their own calendar windows.
-  // The all-time view already covers them, so they are derived from the same
-  // records instead of triggering two more half-hour downloads.
-  const wowSource = allTime ? records : wowData.data?.records;
-  const momSource = allTime ? records : momData.data?.records;
-  const wow = useMemo(() => wowSource
-    ? computeWoWGrowth(wowSource, pricingMap, undefined, tzOffset) : null,
-  [wowSource, pricingMap, tzOffset]);
-  const mom = useMemo(() => momSource
-    ? computeMoMGrowth(momSource, pricingMap, undefined, tzOffset) : null,
-  [momSource, pricingMap, tzOffset]);
-  const costForecast = useMemo(() => momSource
-    ? forecastMonthlyCost(toDailyCostPoints(momSource, pricingMap, tzOffset)) : null,
-  [momSource, pricingMap, tzOffset]);
+  // The 3m/6m/all views derive them from the main query's records; shorter
+  // periods use the 62-day window above, which contains both the current and
+  // previous week/month.
+  const growthRecords = useMemo(() => {
+    if (allTime || period === "6m" || period === "3m") {
+      return data ? records : null;
+    }
+    return momData.data?.records ?? null;
+  }, [allTime, period, data, records, momData.data]);
 
-  const weekdayWeekend = useMemo(() => halfHourData.data
-    ? compareWeekdayWeekend(halfHourData.data.records, { from: firstDay, to: today }, pricingMap, tzOffset) : null,
-  [halfHourData.data, firstDay, today, pricingMap, tzOffset]);
-  const hourlyData = useMemo(() => halfHourData.data
-    ? toHourlyWeekdayWeekend(halfHourData.data.records, { from: firstDay, to: today }, tzOffset) : [],
-  [halfHourData.data, firstDay, today, tzOffset]);
+  const wow = useMemo(() => growthRecords
+    ? computeWoWGrowth(growthRecords, pricingMap, undefined, tzOffset) : null,
+  [growthRecords, pricingMap, tzOffset]);
+  const mom = useMemo(() => growthRecords
+    ? computeMoMGrowth(growthRecords, pricingMap, undefined, tzOffset) : null,
+  [growthRecords, pricingMap, tzOffset]);
+  const costForecast = useMemo(() => growthRecords
+    ? forecastMonthlyCost(toDailyCostPoints(growthRecords, pricingMap, tzOffset)) : null,
+  [growthRecords, pricingMap, tzOffset]);
+
+  // Insights reuse the already-fetched main records (weekday/weekend) and the
+  // lightweight hourly profile (24-hour buckets), replacing the former
+  // half-hour usage download this section used to trigger.
+  const weekdayWeekend = useMemo(() => data
+    ? compareWeekdayWeekend(records, { from: firstDay, to: today }, pricingMap, tzOffset) : null,
+  [data, records, firstDay, today, pricingMap, tzOffset]);
+  const hourlyData = useMemo(() => hourlyProfile.data
+    ? toHourlyWeekdayWeekendFromProfile(hourlyProfile.data.buckets, { from: firstDay, to: today }) : [],
+  [hourlyProfile.data, firstDay, today]);
 
   return (
     <div className="space-y-4 md:space-y-6">
@@ -267,7 +283,7 @@ export default function DashboardPage() {
         </DashboardSegment>
 
         <DashboardSegment title="Insights">
-          <ErrorBanner messagePrefix="Failed to load usage insights" error={halfHourData.error} />
+          <ErrorBanner messagePrefix="Failed to load usage insights" error={hourlyProfile.error} />
           {weekdayWeekend && <div className="grid grid-cols-1 gap-3 md:gap-4 lg:grid-cols-2">
             <WeekdayWeekendChart stats={weekdayWeekend} />
             <HourlyChart data={hourlyData} />

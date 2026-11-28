@@ -369,13 +369,6 @@ export default function RecentPage() {
   const recentFrom = recentWindow.from;
   const recentTo = recentWindow.to;
 
-  const { data, loading: usageLoading, error } = useUsageData({
-    from: recentFrom,
-    to: recentTo,
-    granularity: "half-hour",
-    derived: false,
-  });
-
   // Fetch device timeline with half-hour granularity for the main chart.
   // Only timeline totals and device labels are read here. Pass the exact
   // instants, not their dates: a bare "YYYY-MM-DD" `to` is inclusive and gets
@@ -393,9 +386,9 @@ export default function RecentPage() {
     includeAccounting: false,
   });
 
-  // Wait for both data sources before showing content to avoid double animation
-  const loading = usageLoading || deviceLoading;
-
+  // The 72-hour timeline reads the last 72h of the same response instead of
+  // issuing its own overlapping query.
+  //
   // For hourly pattern charts, fetch last 30 days of half-hour data.
   // Exact instants, not bare dates: the API reads a bare `from` as UTC
   // midnight and widens a bare `to` by another UTC day, so at UTC+8 the first
@@ -433,23 +426,32 @@ export default function RecentPage() {
     includeAccounting: false,
   });
 
-  // Pattern charts wait for both data sources to avoid double animation
-  const patternChartsLoading = patternLoading || patternDeviceLoading;
-
-  // Wait for ALL data before showing content to avoid staggered animations
-  const allLoading = loading || patternChartsLoading;
+  const allLoading = patternLoading || deviceLoading || patternDeviceLoading;
 
   const { pricingMap, loading: pricingLoading } = usePricingMap();
 
+  const recentRecords = useMemo(() => {
+    if (!patternData) return [];
+    const fromMs = new Date(recentFrom).getTime();
+    const toMs = new Date(recentTo).getTime();
+    return patternData.records.filter((r) => {
+      const ms = new Date(r.hour_start).getTime();
+      return ms >= fromMs && ms < toMs;
+    });
+  }, [patternData, recentFrom, recentTo]);
+
+  const recentTotalTokens = useMemo(
+    () => recentRecords.reduce((sum, r) => sum + r.total_tokens, 0),
+    [recentRecords],
+  );
+
   const halfHourPoints = useMemo(() => {
-    return data
-      ? toHalfHourPoints(data.records, tzOffset, recentFrom, recentTo)
-      : [];
-  }, [data, tzOffset, recentFrom, recentTo]);
+    return patternData ? toHalfHourPoints(recentRecords, tzOffset, recentFrom, recentTo) : [];
+  }, [patternData, recentRecords, tzOffset, recentFrom, recentTo]);
 
   const dailyGroups = useMemo(
-    () => (data ? groupByDate(data.records, pricingMap, tzOffset) : []),
-    [data, pricingMap, tzOffset],
+    () => (patternData ? groupByDate(recentRecords, pricingMap, tzOffset) : []),
+    [patternData, recentRecords, pricingMap, tzOffset],
   );
 
   // Compute hourly breakdowns from 30-day data
@@ -492,11 +494,11 @@ export default function RecentPage() {
       <PageHeader
         title="Hourly Usage"
         description="Token usage over the last 72 hours."
-        actions={<UsageInformation records={data?.records ?? []} pricingMap={pricingMap} loading={pricingLoading} />}
+        actions={<UsageInformation records={recentRecords} pricingMap={pricingMap} loading={pricingLoading} />}
       />
 
       {/* Error */}
-      <ErrorBanner messagePrefix="Failed to load usage data" error={error} />
+      <ErrorBanner messagePrefix="Failed to load usage data" error={patternError} />
       {/* Each of these feeds a panel of its own; swallowing the failure showed
           "No agent data available" and hid the By Device timeline. */}
       <ErrorBanner messagePrefix="Failed to load 72-hour device timeline" error={recentDeviceError} />
@@ -507,8 +509,8 @@ export default function RecentPage() {
       {allLoading && <RecentSkeleton />}
 
       {/* Content */}
-      {!allLoading && data && (
-        data.summary.total_tokens > 0 ? (
+      {!allLoading && patternData && (
+        recentTotalTokens > 0 ? (
             <div className="grid gap-4 md:gap-6 xl:grid-cols-4">
               {/* Left column: Timeline charts + Detail table (3/4) */}
               <div className="xl:col-span-3 space-y-4 md:space-y-6">
@@ -527,7 +529,7 @@ export default function RecentPage() {
 
                     {/* By Agent */}
                     <TimelineAgentChart
-                      records={data.records}
+                      records={recentRecords}
                       tzOffset={tzOffset}
                       fromISO={recentFrom}
                       toISO={recentTo}
@@ -535,7 +537,7 @@ export default function RecentPage() {
 
                     {/* By Model */}
                     <TimelineModelChart
-                      records={data.records}
+                      records={recentRecords}
                       tzOffset={tzOffset}
                       fromISO={recentFrom}
                       toISO={recentTo}

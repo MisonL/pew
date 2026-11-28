@@ -277,7 +277,7 @@ test.describe("Seeded page and module readiness (real APIs)", () => {
 test("readiness rejects main and auxiliary module 500s even when the heading renders", async ({ page }) => {
   for (const [path, api, heading] of [
     ["/devices", "/api/usage/by-device", "By Device"],
-    ["/sessions", "/api/usage/by-device", "Sessions"],
+    ["/dashboard", "/api/usage/hourly-profile", "Overview"],
   ] as const) {
     await page.route(`**${api}?*`, (route) => route.fulfill({ status: 500, json: { error: "Readiness mutation" } }));
     const health = watchPageReadiness(page);

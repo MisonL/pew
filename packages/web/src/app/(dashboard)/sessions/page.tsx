@@ -67,6 +67,9 @@ function SessionsSkeleton() {
 
 export default function SessionsPage() {
   const [period, setPeriod] = useState<Period>("all");
+  const [activityDim, setActivityDim] = useState<"human-agent" | "source" | "model" | "device">(
+    "human-agent",
+  );
   const tzOffset = useTzOffset();
   const { from, to } = periodToDateRange(period, tzOffset);
 
@@ -75,18 +78,10 @@ export default function SessionsPage() {
     ...(to ? { to } : {}),
   });
 
-  // Fetch usage data for token totals (needed for tokens/hour + reasoning ratio)
-  // Only the summary is read below, so the per-row records stay on the server.
-  const { data: usageData, loading: usageLoading, error: usageError } = useUsageData({
-    from,
-    ...(to ? { to } : {}),
-    summaryOnly: true,
-    derived: false,
-  });
-
-  // Half-hour granularity for peak hour detection. Peaks are ranked by
-  // total_tokens, which the annotation split preserves, so dropping the
-  // annotations leaves every peak and bar unchanged.
+  // Half-hour granularity powers peak hours, total tokens/hour, and reasoning
+  // ratio (the summary carries the server-side accounting projection). Peaks
+  // are ranked by total_tokens, which the annotation split preserves, so
+  // dropping the annotations leaves every peak and bar unchanged.
   const { data: halfHourUsage, loading: halfHourLoading, error: halfHourError } = useUsageData({
     from,
     ...(to ? { to } : {}),
@@ -96,28 +91,29 @@ export default function SessionsPage() {
   });
 
   // Daily device timeline for the "By Device" dimension on Daily Activity;
-  // only labels and timeline totals are read.
+  // only labels and timeline totals are read, and the tab is the only reader.
   const { data: deviceData, loading: deviceLoading, error: deviceError } = useDeviceData({
     from,
     ...(to ? { to } : {}),
     granularity: "day",
     includeDetails: false,
     includeAccounting: false,
+    enabled: activityDim === "device",
   });
 
   const subtitle = periodLabel(period);
 
   const efficiency = useMemo(
     () =>
-      usageData
-        ? computeTokensPerHour(usageData.summary.total_tokens, sessionData.overview)
+      halfHourUsage
+        ? computeTokensPerHour(halfHourUsage.summary.total_tokens, sessionData.overview)
         : null,
-    [usageData, sessionData.overview],
+    [halfHourUsage, sessionData.overview],
   );
 
   const reasoning = useMemo(
-    () => (usageData ? computeReasoningRatio(usageData.summary) : null),
-    [usageData],
+    () => (halfHourUsage ? computeReasoningRatio(halfHourUsage.summary) : null),
+    [halfHourUsage],
   );
 
   const today = useMemo(() => getLocalToday(tzOffset), [tzOffset]);
@@ -148,19 +144,18 @@ export default function SessionsPage() {
       {/* Each secondary request feeds its own panel: token totals, peak hours
           and the By Device timeline. Without their own banners a failed one
           renders "No peak hour data yet" / "No device data yet". */}
-      <ErrorBanner messagePrefix="Failed to load token totals" error={usageError} />
       <ErrorBanner messagePrefix="Failed to load peak-hour data" error={halfHourError} />
       <ErrorBanner messagePrefix="Failed to load device activity" error={deviceError} />
 
       {/* Loading state */}
-      {(sessionData.loading || usageLoading || halfHourLoading) && <SessionsSkeleton />}
+      {(sessionData.loading || halfHourLoading) && <SessionsSkeleton />}
 
       {/* Content — a failed load with no cached records is not "no sessions":
           the banner above says what happened, and the zeroed overview/charts
           must not render as if the account had no activity. A failed
           background revalidation keeps the last good records, so it keeps
           rendering them (the same rule as failedToLoad). */}
-      {!sessionData.loading && !(sessionData.error && sessionData.records.length === 0) && !usageLoading && !halfHourLoading && (
+      {!sessionData.loading && !(sessionData.error && sessionData.records.length === 0) && !halfHourLoading && (
         <>
           {/* Overview stat cards */}
           <SessionOverview data={sessionData.overview} subtitle={subtitle} />
@@ -201,6 +196,7 @@ export default function SessionsPage() {
               deviceTimeline={deviceData?.timeline ?? []}
               devices={deviceData?.devices ?? []}
               deviceLoading={deviceLoading}
+              onDimensionChange={setActivityDim}
               tzOffset={tzOffset}
               today={today}
             />
