@@ -312,6 +312,12 @@ async function handleGetUsage(
 
   if (req.includeAccounting === false) return Response.json({ result: results.results });
   const rows = mergeUsageRows(results.results, ["hour_start", "source", "model"], req.includeReportedCosts === true);
+  rows.sort(
+    (a, b) =>
+      a.hour_start.localeCompare(b.hour_start) ||
+      a.source.localeCompare(b.source) ||
+      a.model.localeCompare(b.model),
+  );
   return Response.json({ result: req.projectAccounting ? rows.map(projectCounters) : rows });
 }
 
