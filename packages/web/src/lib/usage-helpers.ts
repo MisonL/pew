@@ -176,7 +176,7 @@ export function groupByModel(records: UsageRow[], pricingMap: PricingMap): Model
       existing.inputTokens += display.input_tokens;
       existing.outputTokens += (display.output_tokens + display.reasoning_output_tokens);
       existing.cachedTokens += display.cached_input_tokens;
-      existing.totalTokens += accountedTotal(r);
+      existing.totalTokens += display.total_tokens;
       existing.estimatedCost += cost.totalCost;
     } else {
       byModel.set(r.model, {
@@ -184,7 +184,7 @@ export function groupByModel(records: UsageRow[], pricingMap: PricingMap): Model
         inputTokens: display.input_tokens,
         outputTokens: (display.output_tokens + display.reasoning_output_tokens),
         cachedTokens: display.cached_input_tokens,
-        totalTokens: accountedTotal(r),
+        totalTokens: display.total_tokens,
         estimatedCost: cost.totalCost,
       });
     }
@@ -236,7 +236,7 @@ export function groupByAgent(records: UsageRow[], pricingMap: PricingMap): Agent
         inputTokens += display.input_tokens;
         outputTokens += (display.output_tokens + display.reasoning_output_tokens);
         cachedTokens += display.cached_input_tokens;
-        totalTokens += accountedTotal(r);
+        totalTokens += display.total_tokens;
 
         const cost = estimateUsageCost(r, pricingMap);
         estimatedCost += cost.totalCost;
@@ -246,7 +246,7 @@ export function groupByAgent(records: UsageRow[], pricingMap: PricingMap): Agent
           existing.input += display.input_tokens;
           existing.output += (display.output_tokens + display.reasoning_output_tokens);
           existing.cached += display.cached_input_tokens;
-          existing.total += accountedTotal(r);
+          existing.total += display.total_tokens;
           existing.cost += cost.totalCost;
         } else {
           byModel.set(r.model, {
@@ -254,7 +254,7 @@ export function groupByAgent(records: UsageRow[], pricingMap: PricingMap): Agent
             input: display.input_tokens,
             output: (display.output_tokens + display.reasoning_output_tokens),
             cached: display.cached_input_tokens,
-            total: accountedTotal(r),
+            total: display.total_tokens,
             cost: cost.totalCost,
           });
         }
@@ -308,7 +308,7 @@ export function groupByDate(records: UsageRow[], pricingMap: PricingMap, tzOffse
         inputTokens += display.input_tokens;
         outputTokens += (display.output_tokens + display.reasoning_output_tokens);
         cachedTokens += display.cached_input_tokens;
-        totalTokens += accountedTotal(r);
+        totalTokens += display.total_tokens;
         const c = estimateUsageCost(r, pricingMap);
         cost += c.totalCost;
       }
@@ -365,11 +365,7 @@ export function toLocalDailyBuckets(
   const byDate = new Map<string, LocalDailyBucket>();
 
   for (const r of rows) {
-    // Shift UTC time by tzOffset to get local time
-    const utcMs = new Date(r.hour_start).getTime();
-    const localMs = utcMs - tzOffset * 60_000;
-    const localDate = new Date(localMs);
-    const date = localDate.toISOString().slice(0, 10);
+    const date = toLocalDateStr(r.hour_start, tzOffset);
     const display = displayCounters(r);
 
     const existing = byDate.get(date);
@@ -377,14 +373,14 @@ export function toLocalDailyBuckets(
       existing.inputTokens += display.input_tokens;
       existing.outputTokens += (display.output_tokens + display.reasoning_output_tokens);
       existing.cachedTokens += display.cached_input_tokens;
-      existing.totalTokens += accountedTotal(r);
+      existing.totalTokens += display.total_tokens;
     } else {
       byDate.set(date, {
         date,
         inputTokens: display.input_tokens,
         outputTokens: (display.output_tokens + display.reasoning_output_tokens),
         cachedTokens: display.cached_input_tokens,
-        totalTokens: accountedTotal(r),
+        totalTokens: display.total_tokens,
       });
     }
   }
@@ -424,9 +420,7 @@ export function compareWeekdayWeekend(
   // 2. Also compute per-local-day cost from raw rows
   const costByDate = new Map<string, number>();
   for (const r of rows) {
-    const utcMs = new Date(r.hour_start).getTime();
-    const localMs = utcMs - tzOffset * 60_000;
-    const localDate = new Date(localMs).toISOString().slice(0, 10);
+    const localDate = toLocalDateStr(r.hour_start, tzOffset);
     const cost = estimateUsageCost(r, pricingMap);
     costByDate.set(localDate, (costByDate.get(localDate) ?? 0) + cost.totalCost);
   }

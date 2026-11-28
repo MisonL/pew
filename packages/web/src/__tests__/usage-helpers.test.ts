@@ -473,6 +473,17 @@ describe("compareWeekdayWeekend", () => {
     expect(result.weekend.totalDays).toBe(1);
     expect(result.weekday.avgTokens).toBe(0);
     expect(result.weekday.totalDays).toBe(0);
+
+    // Bare date-only hour_start values come from day-granularity queries and
+    // must bucket unshifted, even with a non-zero tzOffset.
+    const bareDates = compareWeekdayWeekend(
+      [makeRow({ hour_start: "2026-03-02", total_tokens: 1000 }), makeRow({ hour_start: "2026-03-07", total_tokens: 2000 })],
+      { from: "2026-03-02", to: "2026-03-08" },
+      makePricingMap(),
+      -480,
+    );
+    expect(bareDates.weekday.avgTokens).toBe(200);
+    expect(bareDates.weekend.avgTokens).toBe(1000);
   });
 });
 
