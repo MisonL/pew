@@ -102,6 +102,10 @@ export function checkedRecord(value: AccountingRecord): AccountingRecord {
     ![value.source_revision, value.parser_revision, value.detail_revision].every((n) => optionalToken(n) !== null && n > 0)) throw new Error(ledgerRecoveryMessage("accounting"));
   if (!hasKeys(value, "details_version source model device_id hour_start event_id evidence_snapshot_seq source_revision parser_revision detail_revision basis groups") ||
     !validBasis(value.basis) || typeof value.model !== "string" ||
+    // Embedded literal, not a core value import: @pew/core is a types-only
+    // devDependency and is absent from published npm installs, so a runtime
+    // import would break the CLI there. retired-sources.test.ts enforces this
+    // list against core's authoritative SOURCES + RETIRED_SOURCES.
     !["antigravity", "claude-code", "codex", "copilot-cli", "gemini-cli", "grok", "hermes", "kosmos", "omp", "opencode", "openclaw", "pi", "pmstudio", "vscode-copilot", "zcode"].includes(value.source) ||
     !Number.isFinite(Date.parse(value.hour_start)) || new Date(value.hour_start).toISOString() !== value.hour_start ||
     (value.event_id === null ? value.evidence_snapshot_seq !== null : value.evidence_snapshot_seq === null || value.evidence_snapshot_seq < 1)) invalid();
