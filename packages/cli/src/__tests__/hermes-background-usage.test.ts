@@ -147,6 +147,17 @@ describe("Hermes background review usage", () => {
     expect(collect({ api_call_count: 1, last_seen: aux.last_seen + 60 }, previous)).toEqual([]);
   });
 
+  it("keeps the accounting group's model in the evidence endpoint's domain", () => {
+    // usage_bases for an evidence row carries the normalized (label-domain)
+    // model, and the server's base match is an exact `model = ?`. A raw
+    // Vertex-style name ("@version") normalizes to "unknown", so the group
+    // must use the same value or its detail can never match its own base.
+    const [record] = collectHermesUsageEvidence({ dbKey: "default", includeAccounting: true,
+      rows: [{ ...aux, model: "claude-3-5-sonnet@20240620" }], calls: [], previous: [] });
+    expect(record.model).toBe("unknown");
+    expect(record.accounting?.model).toBe("unknown");
+  });
+
   it("marks missing source times as unattributed and replays a deterministic counter revision", () => {
     const row = { ...aux, started_at: null, first_seen: null, last_seen: null };
     const first = collectHermesUsageEvidence({ dbKey: "default", rows: [row], calls: [], previous: [] });

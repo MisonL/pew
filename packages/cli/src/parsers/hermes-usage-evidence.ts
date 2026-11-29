@@ -55,6 +55,12 @@ export function collectHermesUsageEvidence(opts: {
     const remaining = { ...current };
     for (const f of fields) remaining[f] -= prior[f];
     const model = usageLabel(row.model);
+    // The evidence endpoint only accepts the label domain, so the record (and
+    // therefore the server's usage_bases row) carries the normalized model.
+    // The accounting group must use the same value: base matching is an exact
+    // `model = ?`, and a raw name that normalizes to "unknown" would never
+    // match its own evidence base.
+    const billingRow = { ...row, model };
     const provider = usageLabel(row.billing_provider);
     const callType = (taskTypes.has(row.task) ? row.task : "auxiliary") as UsageEvidence["callType"];
     const origin = baseline?.evidence.origin ?? (row.source === "acp" ? "hermes-acp-ledger" : "hermes-aux-ledger");
@@ -95,7 +101,7 @@ export function collectHermesUsageEvidence(opts: {
       output.push({ source: "hermes", model, timestamp: call.timestamp, tokens: call.tokens, evidence: {
         eventId: call.eventId, groupId, callType: "background_review", origin: "hermes-review-log", provider,
         granularity: "call", timePrecision: "exact", intervalStart: null, intervalEnd: null, callCount: 1, snapshotSeq: 1,
-      }, ...(opts.includeAccounting ? { accounting: hermesAccounting(call.tokens, row, call.cacheRead, callWrite, "hermes:review_log") } : {}) });
+      }, ...(opts.includeAccounting ? { accounting: hermesAccounting(call.tokens, billingRow, call.cacheRead, callWrite, "hermes:review_log") } : {}) });
     }
     // Only a previously observed ledger can bound an incremental interval.
     // These are ledger observation bounds, not invented per-call timestamps.
@@ -114,7 +120,7 @@ export function collectHermesUsageEvidence(opts: {
         eventId: evidenceId([groupId, "interval", baseline.evidence.snapshotSeq, seq]), groupId, callType, origin, provider,
         granularity: "session", timePrecision: "interval", intervalStart, intervalEnd,
         callCount: remainingCalls, snapshotSeq: 1,
-      }, ...(opts.includeAccounting ? { accounting: hermesAccounting(remaining, row, intervalRead, intervalWrite, "hermes:interval") } : {}) });
+      }, ...(opts.includeAccounting ? { accounting: hermesAccounting(remaining, billingRow, intervalRead, intervalWrite, "hermes:interval") } : {}) });
       if (intervalRead === null) allocatedSplit.read = null; else newRead += intervalRead;
       if (intervalWrite === null) allocatedSplit.write = null; else newWrite += intervalWrite;
       addTokens(allocatedTotals, remaining);
@@ -137,7 +143,7 @@ export function collectHermesUsageEvidence(opts: {
       intervalEnd: baseline?.evidence.snapshotSeq === seq ? baseline.evidence.intervalEnd :
         Number.isFinite(watermark) && watermark >= Date.parse(intervalStart) ? new Date(watermark).toISOString() : null,
       callCount: knownCount ? (row.api_call_count as number) - allocatedCount : null, snapshotSeq: seq,
-    }, ...(opts.includeAccounting ? { accounting: hermesAccounting(residual, row,
+    }, ...(opts.includeAccounting ? { accounting: hermesAccounting(residual, billingRow,
       residualRead !== null && residualRead < 0 ? null : residualRead,
       residualWrite !== null && residualWrite < 0 ? null : residualWrite, "hermes:aux_ledger",
       fields.every((f) => allocatedTotals[f] === 0)) } : {}) });
