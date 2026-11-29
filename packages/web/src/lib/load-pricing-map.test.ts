@@ -59,6 +59,36 @@ describe("loadPricingMap", () => {
     });
   });
 
+  it("does not let a load that began before reset repopulate the cache", async () => {
+    // An admin force-sync clears the cache while another request's load is in
+    // flight. When that older load resolves it must not write its pre-reset
+    // catalogue back — otherwise the new prices stay hidden for the window.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slow = makeDb({
+      dynamic: vi.fn().mockImplementation(async () => {
+        await gate;
+        return { entries: [], servedFrom: "baseline" as const };
+      }),
+    });
+    const pending = loadPricingMap(slow);
+    resetPricingMapCache();
+    release();
+    await pending;
+    const fresh = makeDb({
+      dynamic: vi.fn().mockResolvedValue({
+        entries: [{
+          model: "claude-sonnet-4-20250514", provider: "Anthropic", displayName: "Claude Sonnet 4",
+          inputPerMillion: 3, outputPerMillion: 15, cachedPerMillion: 0.3, contextWindow: 200000,
+          origin: "baseline" as const, updatedAt: "2026-04-30T00:00:00.000Z",
+        }],
+        servedFrom: "kv" as const,
+      }),
+    });
+    const map = await loadPricingMap(fresh);
+    expect(map.models["claude-sonnet-4-20250514"]).toEqual({ input: 3, output: 15, cached: 0.3 });
+  });
+
   it("dynamic rejects → safety-net only (prefixes + source defaults + fallback)", async () => {
     const db = makeDb({
       dynamic: vi.fn().mockRejectedValue(new Error("worker-read down")),
