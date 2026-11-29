@@ -37,7 +37,7 @@ import { MessageBanner, type MessageBannerMsg } from "@/components/ui/message-ba
 import { ConfirmDialog, useConfirm } from "@/components/ui/confirm-dialog";
 import { toErrorMessage } from "@/lib/error-message";
 import { seasonCreatedMessage, seasonUpdatedMessage } from "@/lib/season-save-message";
-import { buildSeasonPatch, type SeasonToggleField } from "@/lib/season-edit-payload";
+import { buildSeasonPatch, type SeasonEditField } from "@/lib/season-edit-payload";
 import { formatSeasonDate } from "@/lib/seasons";
 import { utcToLocalDatetimeValue, localDatetimeValueToUtc } from "@/lib/date-helpers";
 import type { SeasonStatus } from "@pew/core";
@@ -341,13 +341,14 @@ function EditSeasonRow({
   const [allowLateRegistration, setAllowLateRegistration] = useState(season.allow_late_registration);
   const [allowRosterChanges, setAllowRosterChanges] = useState(season.allow_roster_changes);
   const [allowLateWithdrawal, setAllowLateWithdrawal] = useState(season.allow_late_withdrawal);
-  // Which toggles the operator actually touched. The season prop updates when
+  // Which fields the operator actually touched. The season prop updates when
   // SWR revalidates while this row is open (another admin's save, a
-  // reconnect); local toggle state does not. Diffing untouched toggles against
-  // the moving prop wrote the stale value back over the other admin's change.
-  const [touchedToggles, setTouchedToggles] = useState<Set<SeasonToggleField>>(new Set());
-  const touchToggle = (field: SeasonToggleField) =>
-    setTouchedToggles((prev) => (prev.has(field) ? prev : new Set(prev).add(field)));
+  // reconnect); local state does not. Diffing untouched fields against the
+  // moving prop wrote stale values back over the other admin's change — a
+  // toggle, or the end date of an extension.
+  const [touchedFields, setTouchedFields] = useState<Set<SeasonEditField>>(new Set());
+  const touchField = (field: SeasonEditField) =>
+    setTouchedFields((prev) => (prev.has(field) ? prev : new Set(prev).add(field)));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const uid = useId();
@@ -363,7 +364,7 @@ function EditSeasonRow({
       const payload = buildSeasonPatch(
         season,
         { name, startDate, endDate, allowLateRegistration, allowRosterChanges, allowLateWithdrawal },
-        touchedToggles,
+        touchedFields,
         isUpcoming,
       );
 
@@ -407,7 +408,7 @@ function EditSeasonRow({
               id={nameId}
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => { setName(e.target.value); touchField("name"); }}
               maxLength={64}
             />
           </Field>
@@ -419,7 +420,7 @@ function EditSeasonRow({
               id={startDateId}
               type="datetime-local"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => { setStartDate(e.target.value); touchField("start_date"); }}
               disabled={!isUpcoming}
               className="tabular-nums"
             />
@@ -429,7 +430,7 @@ function EditSeasonRow({
               id={endDateId}
               type="datetime-local"
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => { setEndDate(e.target.value); touchField("end_date"); }}
               disabled={!isUpcoming}
               className="tabular-nums"
             />
@@ -446,9 +447,9 @@ function EditSeasonRow({
             const nextLate = next.includes("late-reg");
             const nextRoster = next.includes("roster");
             const nextWd = next.includes("late-wd");
-            if (nextLate !== allowLateRegistration) { setAllowLateRegistration(nextLate); touchToggle("allow_late_registration"); }
-            if (nextRoster !== allowRosterChanges) { setAllowRosterChanges(nextRoster); touchToggle("allow_roster_changes"); }
-            if (nextWd !== allowLateWithdrawal) { setAllowLateWithdrawal(nextWd); touchToggle("allow_late_withdrawal"); }
+            if (nextLate !== allowLateRegistration) { setAllowLateRegistration(nextLate); touchField("allow_late_registration"); }
+            if (nextRoster !== allowRosterChanges) { setAllowRosterChanges(nextRoster); touchField("allow_roster_changes"); }
+            if (nextWd !== allowLateWithdrawal) { setAllowLateWithdrawal(nextWd); touchField("allow_late_withdrawal"); }
           }}
         >
           <Checkbox.Legend className="text-xs font-medium text-muted-foreground">
@@ -550,10 +551,13 @@ export default function AdminSeasonsPage() {
   // ---------------------------------------------------------------------------
 
   useEffect(() => {
-    if (!adminLoading && !isAdmin) {
+    // Only a definitive "not an admin" redirects. When the check could not
+    // answer, the page renders AdminAvailabilityNotice instead of silently
+    // bouncing an admin home on a transient 5xx.
+    if (!adminLoading && adminStatus === "ok" && !isAdmin) {
       router.replace("/");
     }
-  }, [adminLoading, isAdmin, router]);
+  }, [adminLoading, adminStatus, isAdmin, router]);
 
   // ---------------------------------------------------------------------------
   // Fetch rows
