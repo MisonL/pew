@@ -166,6 +166,10 @@ describe("syncSeasonRosters", () => {
     await syncSeasonRosters(mockDbRead as never, mockDbWrite as never, "team-2");
 
     const calls = mockDbWrite.execute.mock.calls as Array<[string, unknown[]]>;
+    // The leave has already removed user-1 from team-2's members; the delete
+    // now re-checks membership and must still apply (it only spares a user
+    // who is a member again).
+    db.prepare("DELETE FROM team_members WHERE team_id = 'team-2' AND user_id = 'user-1'").run();
     for (const [sql, params] of calls) {
       db.prepare(sql).run(...(params as Array<string | number | null>));
     }
@@ -201,6 +205,40 @@ describe("syncSeasonRosters", () => {
       db.prepare(sql).run(...(params as Array<string | number | null>));
     }
     expect(db.prepare("SELECT COUNT(*) AS n FROM season_team_members").get()).toEqual({ n:0 });
+  });
+
+  it("does not delete a member who rejoined between the reads and the writes", async () => {
+    // The delete loop trusts a member list read earlier. A kick that lands
+    // after that read, followed by a rejoin before this delete, would
+    // otherwise remove the rejoiner's season seat for good.
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE seasons (id TEXT PRIMARY KEY, start_date TEXT, end_date TEXT, allow_roster_changes INTEGER DEFAULT 0);
+      CREATE TABLE teams (id TEXT PRIMARY KEY);
+      CREATE TABLE season_teams (id TEXT PRIMARY KEY, season_id TEXT, team_id TEXT);
+      CREATE TABLE team_members (team_id TEXT, user_id TEXT, PRIMARY KEY (team_id, user_id));
+      CREATE TABLE season_team_members (id TEXT PRIMARY KEY, season_id TEXT, team_id TEXT, user_id TEXT,
+        UNIQUE (season_id, user_id));
+    `);
+    db.exec(`
+      INSERT INTO seasons VALUES ('season-1', '2000-01-01T00:00:00Z', '2999-12-31T00:00:00Z', 1);
+      INSERT INTO teams VALUES ('team-1');
+      INSERT INTO season_teams VALUES ('st1','season-1','team-1');
+      INSERT INTO season_team_members VALUES ('r0','season-1','team-1','user-2');
+    `);
+    mockDbRead.listRosterSyncSeasons.mockResolvedValueOnce(["season-1"]);
+    // Stale snapshot: user-2 is absent (kicked before this read landed).
+    mockDbRead.getTeamMemberUserIds.mockResolvedValueOnce([]);
+    mockDbRead.getRosterUserIds.mockResolvedValueOnce(["user-2"]);
+    await syncSeasonRosters(mockDbRead as never, mockDbWrite as never, "team-1");
+    // user-2 rejoins before the queued delete runs.
+    db.exec("INSERT INTO team_members VALUES ('team-1','user-2')");
+    const calls = mockDbWrite.execute.mock.calls as Array<[string, unknown[]]>;
+    for (const [sql, params] of calls) {
+      db.prepare(sql).run(...(params as Array<string | number | null>));
+    }
+    expect(db.prepare("SELECT team_id, user_id FROM season_team_members").all())
+      .toEqual([{ team_id: "team-1", user_id: "user-2" }]);
   });
 
   it("does not re-insert a member kicked between the reads and the writes", async () => {

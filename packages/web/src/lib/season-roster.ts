@@ -122,9 +122,17 @@ export async function syncSeasonRosters(
     // Remove departed members
     for (const userId of seasonUserIds) {
       if (!currentUserIds.has(userId)) {
+        // The deletes (and the add loop) run off membership reads taken
+        // before this point; a kick that lands after them and a rejoin that
+        // lands before this delete would otherwise lose the rejoiner's seat
+        // for good. Re-check the membership in the statement — the same guard
+        // the insert above applies — so a stale snapshot only ever adds a
+        // seat that is still live, never removes one that is live again.
         await dbWrite.execute(
-          "DELETE FROM season_team_members WHERE season_id = ? AND team_id = ? AND user_id = ?",
-          [season_id, teamId, userId],
+          `DELETE FROM season_team_members
+           WHERE season_id = ? AND team_id = ? AND user_id = ?
+             AND NOT EXISTS (SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?)`,
+          [season_id, teamId, userId, teamId, userId],
         );
         // The freed seat goes back to another of this user's registered
         // teams (see seasonSeatReassignmentSql).
