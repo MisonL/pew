@@ -156,7 +156,7 @@ describe("POST /api/admin/seasons", () => {
     resolveAdmin.mockResolvedValueOnce(ADMIN);
     mockDbRead.getSeasonBySlug.mockResolvedValueOnce(null); // no slug collision
     mockDbWrite.execute.mockResolvedValueOnce({ changes: 1, duration: 0.01 });
-    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 0, skipped: 0, seasonEligible: true });
+    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 0, skipped: 0, failed: 0, seasonEligible: true });
 
     const res = await POST(
       makeJsonRequest("POST", "/api/admin/seasons", {
@@ -179,7 +179,7 @@ describe("POST /api/admin/seasons", () => {
     resolveAdmin.mockResolvedValueOnce(ADMIN);
     mockDbRead.getSeasonBySlug.mockResolvedValueOnce(null);
     mockDbWrite.execute.mockResolvedValueOnce({ changes: 1, duration: 0.01 });
-    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 0, skipped: 0, seasonEligible: true });
+    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 0, skipped: 0, failed: 0, seasonEligible: true });
 
     const res = await POST(
       makeJsonRequest("POST", "/api/admin/seasons", {
@@ -216,7 +216,7 @@ describe("POST /api/admin/seasons", () => {
     resolveAdmin.mockResolvedValueOnce(ADMIN);
     mockDbRead.getSeasonBySlug.mockResolvedValueOnce(null); // no slug collision
     mockDbWrite.execute.mockResolvedValueOnce({ changes: 1, duration: 0.01 });
-    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 3, skipped: 1, seasonEligible: true });
+    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 3, skipped: 1, failed: 0, seasonEligible: true });
 
     const res = await POST(
       makeJsonRequest("POST", "/api/admin/seasons", {
@@ -229,6 +229,29 @@ describe("POST /api/admin/seasons", () => {
     expect(res.status).toBe(201);
     const json = await res.json();
     expect(json.auto_registered_teams).toBe(3);
+  });
+
+  it("reports per-team auto-registration failures on the 201 body", async () => {
+    // A team whose batch or read failed is counted `failed`, not `skipped`
+    // (which also covers legitimate member conflicts); a bare 201 would read
+    // as "all opted-in teams registered".
+    resolveAdmin.mockResolvedValueOnce(ADMIN);
+    mockDbRead.getSeasonBySlug.mockResolvedValueOnce(null);
+    mockDbWrite.execute.mockResolvedValueOnce({ changes: 1, duration: 0.01 });
+    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 1, skipped: 0, failed: 2, seasonEligible: true });
+
+    const res = await POST(
+      makeJsonRequest("POST", "/api/admin/seasons", {
+        name: "Season 4",
+        slug: "s4",
+        start_date: "2099-07-01T00:00:00Z",
+        end_date: "2099-07-31T23:59:00Z",
+      })
+    );
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.auto_registered_teams).toBe(1);
+    expect(json.warning).toContain("2 team(s) could not be auto-registered");
   });
 
   it("should still succeed if auto-registration fails (non-fatal)", async () => {
@@ -261,7 +284,7 @@ describe("POST /api/admin/seasons", () => {
     resolveAdmin.mockResolvedValueOnce(ADMIN);
     mockDbRead.getSeasonBySlug.mockResolvedValueOnce(null);
     mockDbWrite.execute.mockResolvedValueOnce({ changes: 1, duration: 0.01 });
-    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 0, skipped: 0, seasonEligible: true });
+    autoRegisterTeamsForSeason.mockResolvedValueOnce({ registered: 0, skipped: 0, failed: 0, seasonEligible: true });
     mockDbRead.invalidateCacheKey.mockRejectedValueOnce(new Error("read worker down"));
 
     const res = await POST(
