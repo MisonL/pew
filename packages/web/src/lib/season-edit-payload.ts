@@ -26,6 +26,9 @@ export type SeasonToggleField =
   | "allow_roster_changes"
   | "allow_late_withdrawal";
 
+/** Any field the inline edit form can change. */
+export type SeasonEditField = SeasonToggleField | "name" | "start_date" | "end_date";
+
 const TOGGLES: ReadonlyArray<[SeasonToggleField, (v: SeasonEditValues) => boolean]> = [
   ["allow_late_registration", (v) => v.allowLateRegistration],
   ["allow_roster_changes", (v) => v.allowRosterChanges],
@@ -35,26 +38,27 @@ const TOGGLES: ReadonlyArray<[SeasonToggleField, (v: SeasonEditValues) => boolea
 /**
  * Diff the edit form against the season it was opened from.
  *
- * Toggles are included only when the operator actually touched them. The
+ * Every field is included only when the operator actually touched it. The
  * season prop updates whenever SWR revalidates (a reconnect, another admin's
- * save), while the form's local toggle state is initialized once — diffing
- * against the moving prop turned every stale local value into a "change" and
- * an operator who only retyped the name silently reverted another admin's
- * toggle. Name and dates stay value-diffs: they are single inputs whose local
- * state tracks its own edits, and a stale name would be visibly wrong.
+ * save), while the form's local state is initialized once — diffing against
+ * the moving prop turned every stale local value into a "change": an operator
+ * who only retyped the name silently reverted another admin's toggle, and one
+ * who only renamed the season wrote back the end date another admin had just
+ * extended. A touched value that already equals the server's is still
+ * omitted (nothing to write).
  */
 export function buildSeasonPatch(
   season: SeasonEditSeason,
   values: SeasonEditValues,
-  touched: ReadonlySet<SeasonToggleField>,
+  touched: ReadonlySet<SeasonEditField>,
   isUpcoming: boolean,
 ): Record<string, string | boolean> {
   const payload: Record<string, string | boolean> = {};
-  if (values.name.trim() !== season.name) payload.name = values.name.trim();
-  if (isUpcoming && localDatetimeValueToUtc(values.startDate) !== season.start_date) {
+  if (touched.has("name") && values.name.trim() !== season.name) payload.name = values.name.trim();
+  if (isUpcoming && touched.has("start_date") && localDatetimeValueToUtc(values.startDate) !== season.start_date) {
     payload.start_date = localDatetimeValueToUtc(values.startDate);
   }
-  if (isUpcoming && localDatetimeValueToUtc(values.endDate) !== season.end_date) {
+  if (isUpcoming && touched.has("end_date") && localDatetimeValueToUtc(values.endDate) !== season.end_date) {
     payload.end_date = localDatetimeValueToUtc(values.endDate);
   }
   for (const [field, read] of TOGGLES) {

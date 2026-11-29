@@ -327,6 +327,26 @@ describe("syncDynamicPricing", () => {
     expect(r.entriesWritten).toBe(0);
     expect(r.ok).toBe(false);
     expect(r.skippedReason).toMatch(/metadata could not be read/i);
+    // The skip must not claim this run synced: a skip echoing `now` made the
+    // admin UI show "just synced" while nothing was published.
+    expect(r.meta.lastSyncedAt).not.toBe(NOW);
+    expect(r.meta.lastSyncedAt).toBe("1970-01-01T00:00:00.000Z");
+  });
+
+  it("echoes the published meta when a newer run already synced", async () => {
+    const published = {
+      lastSyncedAt: "2026-04-30T00:05:00.000Z", modelCount: 1, baselineCount: 0,
+      openRouterCount: 1, modelsDevCount: 0, lastErrors: null,
+    };
+    await kv.put(KEY_DYNAMIC_META, JSON.stringify(published));
+    const fetchImpl = mockFetch({
+      [OPENROUTER_URL]: { status: 200, body: OPENROUTER_OK },
+      [MODELS_DEV_URL]: { status: 200, body: MODELS_DEV_OK },
+    });
+    const r = await syncDynamicPricing({ db, kv, fetchImpl }, NOW);
+    expect(r.entriesWritten).toBe(0);
+    expect(r.skippedReason).toMatch(/newer sync/i);
+    expect(r.meta.lastSyncedAt).toBe(published.lastSyncedAt);
   });
 
   it("still replaces a preserved entry once that source succeeds again", async () => {

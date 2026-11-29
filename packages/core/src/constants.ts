@@ -91,3 +91,11 @@ export const MAX_SESSION_DURATION_SECONDS = 315_576_000;
  * an actionable upgrade message.
  */
 export const MIN_CLIENT_VERSION = "3.0.0";
+
+/**
+ * Body of a worker-read 500 for a database that predates the migration.
+ *
+ * The worker must not echo raw SQL errors, but callers need to tell "schema is
+ * old" apart from "the read failed". Per-database so re-exports cannot collide.
+ */
+export const MISSING_TABLE_MARKER = "database schema is out of date";

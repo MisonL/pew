@@ -258,6 +258,8 @@
 - Normalize accounting record models through `usageLabel`, so a model that
   passes the token endpoint but not the accounting endpoint's strict label
   rule (ASCII, ≤128) can no longer leave accounting details pending forever
+  (superseded: round 61 — the server now accepts the token endpoint's model
+  domain and details keep the raw model; the normalization was the bug)
 - Gate WorkBuddy parser inputs the server would 400 and the upload engine
   never retries: over-cap message counts on session snapshots, oversized
   `providerData.messageId` values that would bloat the cursor's dedup ring
@@ -750,6 +752,74 @@ is the one that explains it.
     SWR focus revalidation: a focus refresh racing an in-flight write could
     land its pre-write snapshot after the write's `mutate` and revert the
     cache (the race 58ba9644 closed on the invite page).
+
+### Review round 62 (2026-11-28)
+
+- 2026-11-28 — an unreadable Antigravity database no longer tombstones the
+    usage it exclusively owned. Round 61 isolated each database file and counted
+    it in `skipped.files`, but the removal gate still only looked at skipped
+    steps and sessions, so a partial scan was treated as complete: the failed
+    file's buckets uploaded as zeros over already-uploaded history (the whole
+    source when every file failed). The gate now includes `files > 0`. The
+    first-pass fingerprint read is isolated the same way (an EACCES there used
+    to abort the whole source), and session sync warns about skipped files
+    instead of silently missing their sessions.
+- 2026-11-28 — Hermes evidence accounting uses the evidence endpoint's model
+    domain. The evidence record normalizes the model (`usageLabel`), but the
+    accounting group carried the raw name; the server's base match is an exact
+    `model = ?`, so a name that normalizes to `unknown` (or is simply different)
+    could never match its own base and retried forever.
+- 2026-11-28 — the ledger recovery message warns that moving the ledger aside
+    replays already-accounted usage. The evidence/accounting ledgers are also
+    Hermes' allocation watermark, so "move it aside" alone invited a double
+    count; restoring from a backup is now the first instruction.
+- 2026-11-28 — the admin check distinguishes "not an admin" from "could not
+    answer". `/api/admin/check` answered a database error as 200 + false, and
+    every admin page redirected home on `!isAdmin` even while rendering the
+    availability notice; both now require a definitive denial (`status: "ok"`),
+    and a failed flag read answers 503.
+- 2026-11-28 — the season edit form submits name and dates only when touched.
+    Value-diffing against the season prop, which SWR updates underneath an open
+    form, let a rename write back the end date another admin had just extended.
+- 2026-11-28 — a roster delete re-checks team membership in the statement. A
+    stale member snapshot (kick after the read, rejoin before the delete) used
+    to remove the rejoiner's season seat for good, the mirror of the insert
+    guard added earlier.
+- 2026-11-28 — pricing cache resets survive an in-flight load. A load that
+    began before `resetPricingMapCache` used to write its pre-reset catalogue
+    back into the cache when it resolved, hiding fresh prices for 60 s.
+- 2026-11-28 — auto-registration reports teams it failed to register. Per-team
+    batch/read failures were counted as conflict skips and the 201 carried no
+    warning; they are now a separate `failed` count that adds a `warning` to the
+    201 body, an empty roster no longer runs `DELETE … IN ()`, and a failed
+    compensation delete is logged with the leftover ids.
+- 2026-11-28 — a skipped pricing sync no longer claims it synced. The
+    unreadable-meta skip echoed `lastSyncedAt: now`; it now reports the zero
+    instant (never synced), and the newer-run skip echoes the published meta.
+- 2026-11-28 — the `isSource` ↔ `SOURCES` parity guard is back, asserted
+    against whichever core set the tree carries (round 62 removed it on this
+    line while dropping workbuddy), and `checkedRecord` gained a test that its
+    embedded source list admits exactly `VALID_SOURCES`: the literal has to
+    stay embedded because core is a types-only devDependency absent from npm
+    installs.
+- 2026-11-28 — remaining season RPCs reject non-string ids with 400
+    (`checkMemberConflict`, `getSnapshots`, `getMemberSnapshots`,
+    `getTeamMembers`), completing round 61's isId sweep.
+- 2026-11-28 — "schema predates the migration" survives the DbRead path.
+    worker-read never echoes raw SQL, so the pre-migration fall-throughs
+    (profile access, organizations listing) could never fire there; the worker
+    now answers a fixed `MISSING_TABLE_MARKER` for a missing table and both
+    callers accept it.
+- 2026-11-28 — `upgrade.sh` explains a failed `docker compose up -d` instead
+    of dying inside `set -e`: it names the half-applied state (a failed migrate
+    leaves web on the old image) and where to look, and `--dry-run` no longer
+    creates the backup directory. The script also records the commands it
+    actually runs in `PEW_UPGRADE_ARGV_LOG`, so the suites can distinguish an
+    invoked `compose up -d` from a `compose config` probe.
+- 2026-11-28 — docs: `docs/03-data-pipeline.md` describes the accounting detail
+    model domain (non-empty ≤1024, same as the token endpoint) instead of the
+    retired ASCII-label rule; the `sync.ts` default branch and the
+    `vitest.config.ts` comments no longer claim guards they do not provide.
 
 ### Review round 61 (2026-11-28)
 

@@ -17,6 +17,8 @@ export interface AutoRegisterResult {
   registered: number;
   /** Number of teams skipped (conflicts, empty, etc.) */
   skipped: number;
+  /** Teams whose processing failed with an error (not a conflict skip) */
+  failed: number;
   /** Whether the season was eligible for auto-registration */
   seasonEligible: boolean;
 }
@@ -41,23 +43,24 @@ export async function autoRegisterTeamsForSeason(
   const season = await dbRead.getSeasonById(seasonId);
 
   if (!season) {
-    return { registered: 0, skipped: 0, seasonEligible: false };
+    return { registered: 0, skipped: 0, failed: 0, seasonEligible: false };
   }
 
   const status = deriveSeasonStatus(season.start_date, season.end_date);
   if (status !== "upcoming") {
-    return { registered: 0, skipped: 0, seasonEligible: false };
+    return { registered: 0, skipped: 0, failed: 0, seasonEligible: false };
   }
 
   // Find teams with auto-registration enabled
   const teams = await dbRead.listAutoRegisterTeams(seasonId);
 
   if (teams.length === 0) {
-    return { registered: 0, skipped: 0, seasonEligible: true };
+    return { registered: 0, skipped: 0, failed: 0, seasonEligible: true };
   }
 
   let registered = 0;
   let skipped = 0;
+  let failed = 0;
 
   for (const team of teams) {
     try {
@@ -118,23 +121,27 @@ export async function autoRegisterTeamsForSeason(
         // Rosters. Roll the residue back by the fresh ids this attempt
         // generated — never a (season, team) sweep, which could delete a
         // registration that already existed.
-        const memberDeletes = memberIds.map(() => "?").join(",");
-        await dbWrite
-          .execute(`DELETE FROM season_team_members WHERE id IN (${memberDeletes})`, memberIds)
-          .catch(() => undefined);
+        // An empty roster makes `IN ()` invalid SQL; there is nothing to
+        // delete there, and the swallowed syntax error read as "cleanup ran".
+        if (memberIds.length > 0) {
+          const memberDeletes = memberIds.map(() => "?").join(",");
+          await dbWrite
+            .execute(`DELETE FROM season_team_members WHERE id IN (${memberDeletes})`, memberIds)
+            .catch((cleanupErr) => console.error(`Auto-registration cleanup failed for team ${team.id} (seats ${memberIds.join(",")}):`, cleanupErr));
+        }
         await dbWrite
           .execute("DELETE FROM season_teams WHERE id = ?", [regId])
-          .catch(() => undefined);
+          .catch((cleanupErr) => console.error(`Auto-registration cleanup failed for team ${team.id} (registration ${regId}):`, cleanupErr));
         console.error(`Auto-registration failed for team ${team.id}:`, err);
-        skipped++;
+        failed++;
       }
     } catch (err) {
       // Read errors (member query, conflict check, owner lookup) — skip this team
       // but continue processing others to preserve partial success count
       console.error(`Auto-registration read error for team ${team.id}:`, err);
-      skipped++;
+      failed++;
     }
   }
 
-  return { registered, skipped, seasonEligible: true };
+  return { registered, skipped, failed, seasonEligible: true };
 }

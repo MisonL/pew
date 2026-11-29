@@ -1506,14 +1506,15 @@ async function executeSyncScan(opts: InternalSyncOptions & {
     ? antigravityRecords(opts.antigravitySnapshot.deltas, opts.deviceId) : null;
   // Antigravity is a snapshot-replacement source: a bucket absent from this
   // scan is normally a removed step and its queue row must zero out. That
-  // inference is only valid for a complete snapshot. Skipped corrupt steps,
-  // an out-of-contract session and an empty database directory beside real
-  // history all mean "this run did not see everything"; treating the missing
-  // buckets as removed would overwrite already-uploaded usage with zeros.
+  // inference is only valid for a complete snapshot. Skipped corrupt steps, an
+  // out-of-contract session, an unreadable database file and an empty database
+  // directory beside real history all mean "this run did not see everything";
+  // treating the missing buckets as removed would overwrite already-uploaded
+  // usage with zeros — permanently for a file that stays unreadable.
   const antigravitySkipped = opts.antigravitySnapshot?.skipped;
   const antigravityEmptyDir = opts.antigravitySnapshot?.dbCount === 0 && previousAntigravity.length > 0;
   const allowAntigravityRemovals = !antigravityEmptyDir &&
-    !(antigravitySkipped && (antigravitySkipped.steps > 0 || antigravitySkipped.sessions > 0));
+    !(antigravitySkipped && (antigravitySkipped.steps > 0 || antigravitySkipped.sessions > 0 || antigravitySkipped.files > 0));
   if (antigravityEmptyDir && opts.antigravitySnapshot) {
     onProgress?.({ source: "antigravity", phase: "warn",
       message: "No Antigravity databases found beside previous usage; keeping the previous totals until the source is reachable again" });

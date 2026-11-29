@@ -39,6 +39,8 @@ function fixture(opts: {
   /** Label values the fake `docker image inspect` reports for the built image. */
   builtRevision?: string;
   builtVersion?: string;
+  /** Make `docker compose up -d` exit non-zero (a service failed to start). */
+  composeUpFails?: boolean;
 }) {
   const root = mkdtempSync(join(tmpdir(), "pew-upgrade-"));
   dirs.push(root);
@@ -69,7 +71,12 @@ case "$1 $2" in
     # export them onto this exact invocation, not merely accept them.
     printf 'build-args:%s:%s\\n' "\${PEW_REVISION:-}" "\${PEW_VERSION:-}" >> ${JSON.stringify(argvLog)}
     exit 0 ;;
-  "compose up") exit 0 ;;
+  "compose up")
+    if [ ${JSON.stringify(opts.composeUpFails ?? false)} = "true" ]; then
+      echo "container $pewstack-migrate-1 Error" >&2
+      exit 1
+    fi
+    exit 0 ;;
   "compose config")
     printf '{"services":{"web":{"image":%s}}}\\n' ${JSON.stringify(JSON.stringify(opts.webImage ?? "pew:standalone"))}
     exit 0 ;;
@@ -124,7 +131,7 @@ exec "$@"
 
   const run = (args: string[] = [], env: Record<string, string> = {}) => new Promise<{ code: number | null; out: string }>((done) => {
     const child = spawn("bash", [join(selfhost, "upgrade.sh"), ...args], {
-      env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, ...env },
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, PEW_UPGRADE_ARGV_LOG: argvLog, ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
@@ -225,6 +232,28 @@ describe("selfhost upgrade.sh", () => {
     expect(out).toContain("DRY-RUN");
     expect(out).toContain("PEW_REVISION=");
     expect(existsSync(f.argvLog)).toBe(false);
+    // Printing commands must not leave a backup directory behind either.
+    expect(existsSync(join(f.root, "pew-backups"))).toBe(false);
+  });
+
+  it("explains a failed compose up instead of aborting inside set -e", async () => {
+    // A service that fails to start (typically migrate) made compose exit
+    // non-zero before the health wait and the provenance check, and set -e
+    // turned that into a bare exit 1: nothing said the deploy was half-applied
+    // (new d1/migrate, old web) or where to look.
+    const f = fixture({ composeUpFails: true });
+    const { code, out } = await f.run(["--skip-backup"]);
+    expect(code, out).toBe(1);
+    expect(out).toContain("docker compose up -d");
+    expect(out).toContain("docker compose ps");
+    expect(out).toContain("did not run");
+    const log = readFileSync(f.argvLog, "utf8");
+    // The legacy `compose up` route was exercised (compose's own error shown)
+    // and the dry-run guard is not what stopped the run.
+    expect(log).toContain("RUN docker compose up -d");
+    // No health wait or provenance check ran: the script exits right after
+    // the failure instead of polling a stack it knows is half-started.
+    expect(log).not.toContain("compose ps -q web");
   });
 
   // backup.sh archives into a FIXED container path (/rqlite/file/backup.db)

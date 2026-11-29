@@ -219,7 +219,7 @@ known-path full rescan instead of parking at an unreachable EOF.
 ## Stage 2 — Unified ParsedDelta
 
 All parsers normalize into a common intermediate structure. The `source`
-union is the 9 active identities of `SOURCES` (retired sources only appear in
+union is the 10 active identities of `SOURCES` (retired sources only appear in
 historical data, never in new deltas).
 
 ```typescript
@@ -333,11 +333,13 @@ Body: {
 ```
 
 Next.js validates all records before forwarding:
-- Source must be in `VALID_SOURCES` (the 9 active identities plus the 6
+- Source must be in `VALID_SOURCES` (the 10 active identities plus the 6
   retired ones; exact retired identities are acknowledged and ignored, so an
   old mixed-source batch never blocks active uploads)
-- Model must be a non-empty string (accounting details additionally require
-  an ASCII label of ≤128 chars)
+- Model must be a non-empty string of ≤1024 chars (accounting details use the
+  same domain: the detail must match its usage bucket exactly, so both sides
+  accept the raw model; only the evidence endpoint applies the stricter
+  ASCII-label rule)
 - `hour_start` must be a canonical ISO 8601 instant
 - Token fields must be non-negative integers, and
   `total_tokens = input + cached + output + reasoning`

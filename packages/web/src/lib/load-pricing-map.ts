@@ -37,6 +37,11 @@ interface CachedMap {
 
 let cached: CachedMap | null = null;
 let inflight: Promise<PricingMap> | null = null;
+// Bumped on every reset. An in-flight load started before a catalogue mutation
+// would otherwise write the pre-reset map back into `cached` when it resolves,
+// hiding the fresh prices for the full window — the exact symptom the reset
+// exists to prevent.
+let generation = 0;
 
 function isFresh(entry: CachedMap): boolean {
   return Date.now() - entry.at < CACHE_MS;
@@ -45,6 +50,7 @@ function isFresh(entry: CachedMap): boolean {
 export function resetPricingMapCache(): void {
   cached = null;
   inflight = null;
+  generation += 1;
 }
 
 async function loadPricingMapUncached(db: PricingMapDb): Promise<PricingMap> {
@@ -68,8 +74,11 @@ async function loadPricingMapUncached(db: PricingMapDb): Promise<PricingMap> {
 
 export async function loadPricingMap(db: PricingMapDb): Promise<PricingMap> {
   if (cached && isFresh(cached)) return cached.map;
+  const startedAt = generation;
   inflight ??= loadPricingMapUncached(db).then((map) => {
-    cached = { map, at: Date.now() };
+    // A load that began before a reset carries the stale catalogue; dropping
+    // it leaves the cache empty so the next caller refetches the new one.
+    if (startedAt === generation) cached = { map, at: Date.now() };
     inflight = null;
     return map;
   });

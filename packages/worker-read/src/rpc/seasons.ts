@@ -398,7 +398,7 @@ async function handleCheckSeasonMemberConflict(
   req: CheckSeasonMemberConflictRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.seasonId || !isIdList(req.userIds)) {
+  if (!isId(req.seasonId) || !isIdList(req.userIds)) {
     return Response.json(
       { error: "seasonId and userIds are required" },
       { status: 400 }
@@ -421,7 +421,7 @@ async function handleGetSeasonSnapshots(
   req: GetSeasonSnapshotsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.seasonId) {
+  if (!isId(req.seasonId)) {
     return Response.json({ error: "seasonId is required" }, { status: 400 });
   }
 
@@ -451,7 +451,7 @@ async function handleGetSeasonMemberSnapshots(
   req: GetSeasonMemberSnapshotsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.seasonId) {
+  if (!isId(req.seasonId)) {
     return Response.json({ error: "seasonId is required" }, { status: 400 });
   }
 
@@ -630,7 +630,7 @@ async function handleGetSeasonTeamMembers(
   req: GetSeasonTeamMembersRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId) {
+  if (!isId(req.teamId)) {
     return Response.json({ error: "teamId is required" }, { status: 400 });
   }
 

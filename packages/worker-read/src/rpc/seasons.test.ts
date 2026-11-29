@@ -243,6 +243,27 @@ describe("seasons RPC handlers", () => {
     expect(db.bind).not.toHaveBeenCalled();
   });
 
+  it("every id-taking handler rejects non-string identifiers with 400", async () => {
+    // A truthy non-string used to reach .bind(), throw there and surface as a
+    // 500 instead of a 400; a number bound with TEXT affinity silently became
+    // a string outside the isId ≤100 domain. Every handler must agree.
+    for (const request of [
+      { method: "seasons.getById", seasonId: { nested: true } },
+      { method: "seasons.getById", seasonId: 42 },
+      { method: "seasons.getBySlug", slug: ["season-1"] },
+      { method: "seasons.getBySlug", slug: 42 },
+      { method: "seasons.getRegistration", seasonId: 42, teamId: "t1" },
+      { method: "seasons.checkMemberConflict", seasonId: 42, userIds: ["u1"] },
+      { method: "seasons.getSnapshots", seasonId: 42 },
+      { method: "seasons.getMemberSnapshots", seasonId: { x: 1 } },
+      { method: "seasons.getTeamMembers", teamId: 42 },
+    ]) {
+      const response = await handleSeasonsRpc(request as never, db, kv);
+      expect(response.status, JSON.stringify(request)).toBe(400);
+    }
+    expect(db.bind).not.toHaveBeenCalled();
+  });
+
   describe("seasons.getRegistration", () => {
     it("should return registration when exists", async () => {
       const mockRegistration = {

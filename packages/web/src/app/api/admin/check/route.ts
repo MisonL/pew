@@ -10,7 +10,7 @@
  */
 
 import { resolveUser } from "@/lib/auth-helpers";
-import { isAdmin, isAdminInDb } from "@/lib/admin";
+import { isAdmin, isAdminInDbChecked } from "@/lib/admin";
 import { isE2EMode } from "@/lib/e2e-mode";
 import { getDbRead } from "@/lib/db";
 import { privateJson } from "@/lib/private-json";
@@ -49,6 +49,15 @@ export async function GET(request: Request) {
   }
 
   // Allowlist match OR the in-database is_admin flag (first /setup user).
-  const admin = isAdmin(email) || (await isAdminInDb(authResult.userId));
-   return privateJson({ isAdmin: admin });
+  if (isAdmin(email)) {
+    return privateJson({ isAdmin: true });
+  }
+  const dbFlag = await isAdminInDbChecked(authResult.userId);
+  // A database error is "could not answer", not "not an admin": answering 200
+  // with false made the client treat a blip as an authoritative denial and
+  // redirect admins home. 503 lets the tri-state UI show a retry notice.
+  if (dbFlag.status === "unavailable") {
+    return privateJson({ error: "admin check unavailable" }, { status: 503 });
+  }
+  return privateJson({ isAdmin: dbFlag.isAdmin });
 }

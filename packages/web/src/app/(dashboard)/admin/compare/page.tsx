@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { cn, formatTokens, formatTokensFull } from "@/lib/utils";
 import { useAdmin } from "@/hooks/use-admin";
+import { AdminAvailabilityNotice } from "@/components/ui/admin-availability-notice";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Button } from "@nocoo/basalt/components/button";
 import { Empty } from "@nocoo/basalt/components/empty";
@@ -136,7 +137,7 @@ function SortHeader({
 function ComparePageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { isAdmin, loading: adminLoading } = useAdmin();
+  const { isAdmin, loading: adminLoading, status: adminStatus } = useAdmin();
 
   const { data, error: swrError, isLoading, isValidating, mutate } = useSWR<{
     users: StorageUserRow[];
@@ -168,10 +169,13 @@ function ComparePageContent() {
   // ---------------------------------------------------------------------------
 
   useEffect(() => {
-    if (!adminLoading && !isAdmin) {
+    // Only a definitive "not an admin" redirects. When the check could not
+    // answer, the page renders AdminAvailabilityNotice instead of silently
+    // bouncing an admin home on a transient 5xx.
+    if (!adminLoading && adminStatus === "ok" && !isAdmin) {
       router.replace("/");
     }
-  }, [adminLoading, isAdmin, router]);
+  }, [adminLoading, adminStatus, isAdmin, router]);
 
   // ---------------------------------------------------------------------------
   // Sort handler
@@ -270,6 +274,10 @@ function ComparePageContent() {
         <SelectionSkeleton />
       </div>
     );
+  }
+
+  if (!adminLoading && adminStatus === "unavailable") {
+    return <AdminAvailabilityNotice />;
   }
 
   if (!isAdmin) return null;

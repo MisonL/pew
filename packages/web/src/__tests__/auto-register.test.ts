@@ -195,7 +195,7 @@ describe("autoRegisterTeamsForSeason", () => {
   it("should continue processing after read error and preserve partial success", async () => {
     // Team-1: member query fails
     // Team-2: succeeds
-    // Result should show registered=1, skipped=1 (not throw)
+    // Result should show registered=1, failed=1 (not throw)
     mockDbRead.getSeasonById.mockResolvedValueOnce(mockUpcomingSeason());
     mockDbRead.checkSeasonMemberConflict.mockResolvedValueOnce(null);
     mockDbRead.getTeamOwner.mockResolvedValueOnce("owner-2");
@@ -211,7 +211,8 @@ describe("autoRegisterTeamsForSeason", () => {
     const result = await autoRegisterTeamsForSeason(mockDbRead, mockDbWrite, "season-1");
 
     expect(result.registered).toBe(1);
-    expect(result.skipped).toBe(1);
+    expect(result.failed).toBe(1);
+    expect(result.skipped).toBe(0);
     expect(mockDbWrite.batch).toHaveBeenCalledTimes(1);
   });
 
@@ -232,7 +233,8 @@ describe("autoRegisterTeamsForSeason", () => {
     const result = await autoRegisterTeamsForSeason(mockDbRead, mockDbWrite, "season-1");
 
     expect(result.registered).toBe(1);
-    expect(result.skipped).toBe(1);
+    expect(result.failed).toBe(1);
+    expect(result.skipped).toBe(0);
   });
 
   it("rolls a failed batch back by its fresh ids so no half-registered seat survives", async () => {
@@ -254,7 +256,8 @@ describe("autoRegisterTeamsForSeason", () => {
     const result = await autoRegisterTeamsForSeason(mockDbRead, mockDbWrite, "season-1");
 
     expect(result.registered).toBe(0);
-    expect(result.skipped).toBe(1);
+    expect(result.failed).toBe(1);
+    expect(result.skipped).toBe(0);
     const statements = mockDbWrite.batch.mock.calls[0]![0] as Array<{ sql: string; params: unknown[] }>;
     const regId = statements[0]!.params[0] as string;
     const memberIds = statements.slice(1).map((s) => s.params[0]);

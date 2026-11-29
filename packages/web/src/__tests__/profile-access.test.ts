@@ -57,6 +57,16 @@ describe("canBypassPublic", () => {
     await expect(canBypassPublic(SESSION, db, "target")).resolves.toBe(true);
   });
 
+  it("falls through on the worker's fixed schema marker too", async () => {
+    // Through DbRead the raw SQL text never arrives; worker-read answers a
+    // fixed marker instead. Matching only "no such table" made the
+    // pre-migration fall-through unreachable on the real path.
+    const { MISSING_TABLE_MARKER } = await import("@pew/core");
+    db.checkSharedTeam.mockRejectedValue(new Error(MISSING_TABLE_MARKER));
+    db.checkSharedSeason.mockResolvedValue(true);
+    await expect(canBypassPublic(SESSION, db, "target")).resolves.toBe(true);
+  });
+
   it("refuses when neither table exists and nothing else matches", async () => {
     db.checkSharedTeam.mockRejectedValue(new Error("no such table: team_members"));
     db.checkSharedSeason.mockRejectedValue(new Error("no such table: season_teams"));

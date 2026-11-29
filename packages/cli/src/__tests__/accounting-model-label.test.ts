@@ -22,7 +22,7 @@ function delta(model: string): ParsedDelta {
     model,
     timestamp: "2026-09-01T00:00:01.000Z",
     tokens,
-    accounting: inclusiveAccounting(tokens, { input: 900, read: 800, write: 0, output: 40, reasoning: 10 }, { origin: "claude-code:usage", model }),
+    accounting: inclusiveAccounting(tokens, { input: 900, read: 800, write: 0, output: 40, reasoning: 10 }, { origin: "workbuddy:usage", model }),
   } as ParsedDelta;
 }
 

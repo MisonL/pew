@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkedCountResponse } from "./count-response";
+import { checkedCountResponse, MISSING_TABLE_MARKER } from "./count-response";
 
 const reply = (body: unknown) => Promise.resolve(Response.json(body, { headers: { "x-test": "preserved" } }));
 
@@ -30,6 +30,16 @@ describe("exact count response boundary", () => {
     }
     const error = Response.json({ error: "Missing user" }, { status: 400 });
     expect(await checkedCountResponse(Promise.resolve(error))).toBe(error);
+  });
+
+  it("marks a missing-table rejection without echoing the SQL error", async () => {
+    // Callers (e.g. profile access) must tell "this database predates the
+    // migration" apart from "the read failed"; the raw error must not leak.
+    const response = await checkedCountResponse(Promise.reject(new Error("no such table: team_members")));
+    expect(response.status).toBe(500);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toBe(MISSING_TABLE_MARKER);
+    expect(body.error).not.toContain("team_members");
   });
 
   it("returns a safe error when SQLite SUM overflows or the query rejects asynchronously", async () => {

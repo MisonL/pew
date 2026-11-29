@@ -244,6 +244,37 @@ describe("Antigravity source-isolated sync", () => {
     expect((await records()).every((record) => record.total_tokens === 0)).toBe(true);
   });
 
+  it("keeps the previous partition when an unreadable database makes the snapshot partial", async () => {
+    await sync();
+    const before = await records();
+    const details = await accounting();
+    // A database file the reader could not open is isolated to that file, but
+    // the buckets it exclusively owned are absent from this scan. Treating
+    // them as removed would tombstone already-uploaded usage, permanently for
+    // a file that stays unreadable.
+    reader.mockResolvedValue({ deltas: [], snapshots: [], dbCount: 2, failed: ["bad.db"],
+      skipped: { steps: 0, sessions: 0, files: 1 } });
+    const warnings: string[] = [];
+    await executeSync({ stateDir: dir, deviceId: "device", antigravityDir: "/synthetic",
+      onProgress: (event) => { if (event.phase === "warn") warnings.push(event.message ?? ""); } });
+    expect(await records()).toEqual(before);
+    expect(await accounting()).toEqual(details);
+    expect(warnings.some((message) => message.includes("1 unreadable database file"))).toBe(true);
+    // A complete scan still tombstones removals afterwards.
+    reader.mockResolvedValue({ deltas: [], snapshots: [], dbCount: 2, failed: [], skipped: { steps: 0, sessions: 0, files: 0 } });
+    await sync();
+    expect((await records()).every((record) => record.total_tokens === 0)).toBe(true);
+  });
+
+  it("warns during session sync when a database file could not be read", async () => {
+    reader.mockResolvedValue({ deltas: [], snapshots: [], dbCount: 2, failed: ["bad.db"],
+      skipped: { steps: 0, sessions: 0, files: 1 } });
+    const warnings: string[] = [];
+    await executeSessionSync({ stateDir: dir, antigravityDir: "/synthetic",
+      onProgress: (event) => { if (event.phase === "warn") warnings.push(event.message ?? ""); } });
+    expect(warnings.some((message) => message.includes("unreadable database file"))).toBe(true);
+  });
+
   it("keeps the previous partition when the directory holds no database beside real history", async () => {
     await sync();
     const before = await records();

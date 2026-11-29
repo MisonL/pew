@@ -291,9 +291,10 @@ a file carries more than one).
   `messageId` gate, whose rows are dropped before the id can enter the
   cursor's dedup ring (`__tests__/workbuddy-messageid-cap.test.ts`).
   `__tests__/accounting-model-label.test.ts` — a `model` that passes the
-  token endpoint (any non-empty string ≤1024) but not the accounting
-  endpoint's strict label rule (ASCII, ≤128) is normalized through
-  `usageLabel`, so the details upload cannot 400 forever. Should a
+  token endpoint (any non-empty string ≤1024) but not the evidence
+  endpoint's strict label rule (ASCII, ≤128) keeps its raw name in the
+  accounting detail: the server's base match is the token endpoint's model
+  domain (round 61), so details and token buckets stay aligned. Should a
   WorkBuddy record ever be rejected
   server-side anyway (a server older than this support, or a future
   stricter check), the 4xx stalls that upload batch — moving `~/.workbuddy*`

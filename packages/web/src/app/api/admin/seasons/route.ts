@@ -182,6 +182,13 @@ export async function POST(request: Request) {
     try {
       const result = await autoRegisterTeamsForSeason(dbRead, dbWrite, id);
       autoRegistered = result.registered;
+      // A per-team failure is not a conflict skip: those teams are simply not
+      // registered, and an upcoming season cannot repair that through Sync
+      // Rosters. Say so instead of a bare 201 that reads as full success.
+      if (result.failed > 0) {
+        autoRegistrationWarning =
+          `Season created, but ${result.failed} team(s) could not be auto-registered. Register them manually before it starts.`;
+      }
     } catch (err) {
       // Best-effort, but not silent: an empty roster is exactly the state a
       // future sync-rosters run cannot fix for an upcoming season, and a bare

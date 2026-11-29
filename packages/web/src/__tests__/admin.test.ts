@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { isAdmin, isAdminInDb, resolveAdmin, isAdminUser } from "@/lib/admin";
+import { isAdmin, isAdminInDb, isAdminInDbChecked, resolveAdmin, isAdminUser } from "@/lib/admin";
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -380,6 +380,17 @@ describe("isAdminInDb", () => {
   it("returns false (not a crash) when the query throws", async () => {
     mockAdminQuery.mockRejectedValueOnce(new Error("no such table: users"));
     expect(await isAdminInDb("u1")).toBe(false);
+  });
+
+  it("tri-state variant separates a database error from a definitive non-admin", async () => {
+    // The UI check needs to tell "not an admin" apart from "could not answer":
+    // folding them into `false` redirected an admin home on a transient 5xx.
+    mockAdminQuery.mockRejectedValueOnce(new Error("d1 down"));
+    expect(await isAdminInDbChecked("u1")).toEqual({ status: "unavailable" });
+    mockAdminQuery.mockResolvedValueOnce({ results: [{ is_admin: 0 }] });
+    expect(await isAdminInDbChecked("u1")).toEqual({ status: "ok", isAdmin: false });
+    mockAdminQuery.mockResolvedValueOnce({ results: [{ is_admin: 1 }] });
+    expect(await isAdminInDbChecked("u1")).toEqual({ status: "ok", isAdmin: true });
   });
 });
 
