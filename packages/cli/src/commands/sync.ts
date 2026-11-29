@@ -129,6 +129,20 @@ interface ProgressEvent {
   message?: string;
 }
 
+/**
+ * One warning for a discarded cursor state file.
+ *
+ * Falling back to an empty state rescans every raw log with no line of output
+ * otherwise, and when logs rotated since the last successful scan the rescan
+ * reproduces those buckets smaller — the merged result uploads them smaller.
+ */
+function cursorDiscardWarning(opts: { onProgress?: (event: ProgressEvent) => void }) {
+  return (path: string, reason: string) => {
+    opts.onProgress?.({ source: "all", phase: "warn",
+      message: `Cursor state ${path} ${reason}. This sync rescans every raw log; buckets whose logs have rotated since will be uploaded with the smaller totals this scan could still see.` });
+  };
+}
+
 /** Result of a sync execution */
 export interface SyncResult {
   /** Bases freshly parsed and verified, including unchanged accounting snapshots. */
@@ -242,7 +256,7 @@ export async function executeSync(opts: SyncOptions): Promise<SyncResult> {
     // antigravity baseline here and the scan inside executeSyncInternal need
     // it. `preloadedCursors` is consumed exactly once, so the reset branches
     // below still re-read the state they just rewrote.
-    const loadedCursors = await new CursorStore(opts.stateDir).load();
+    const loadedCursors = await new CursorStore(opts.stateDir, { onDiscard: cursorDiscardWarning(opts) }).load();
     internal.previousAntigravityCursor = loadedCursors.antigravity;
     internal.preloadedCursors = loadedCursors;
     if (opts.antigravityDir) {
@@ -305,7 +319,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
 }): Promise<SyncResult> {
   const { stateDir, onProgress } = opts;
 
-  const cursorStore = new CursorStore(stateDir);
+  const cursorStore = new CursorStore(stateDir, { onDiscard: cursorDiscardWarning(opts) });
   const queue = new LocalQueue(stateDir, opts.onCorruptLine);
   const evidenceQueue = new EvidenceQueue(stateDir);
   const priorEvidence = (await evidenceQueue.readFromOffset(0)).records;

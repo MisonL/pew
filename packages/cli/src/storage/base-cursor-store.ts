@@ -13,6 +13,7 @@ export class BaseCursorStore<T> {
   readonly filePath: string;
   private readonly emptyState: () => T;
   private readonly revive: (state: Record<string, unknown>) => T | null;
+  private readonly onDiscard?: (filePath: string, reason: string) => void;
 
   /**
    * `revive` turns a parsed JSON object into the store's state, or returns
@@ -20,11 +21,20 @@ export class BaseCursorStore<T> {
    * like a torn one: the state is gone, so the caller's recovery path (a full
    * rescan for cursors) runs instead of every reader tripping over the same
    * wrong-typed field.
+   *
+   * `onDiscard` reports that fallback. Without it the full rescan happened
+   * with no line of output, and when raw logs had rotated since, the rescan
+   * under-counts and uploads those buckets smaller.
    */
-  constructor(filePath: string, emptyState: () => T, opts: { revive?: (state: Record<string, unknown>) => T | null } = {}) {
+  constructor(
+    filePath: string,
+    emptyState: () => T,
+    opts: { revive?: (state: Record<string, unknown>) => T | null; onDiscard?: (filePath: string, reason: string) => void } = {},
+  ) {
     this.filePath = filePath;
     this.emptyState = emptyState;
     this.revive = opts.revive ?? ((state) => state as T);
+    this.onDiscard = opts.onDiscard;
   }
 
   /**
@@ -61,12 +71,19 @@ export class BaseCursorStore<T> {
     try {
       parsed = JSON.parse(raw);
     } catch {
+      this.onDiscard?.(this.filePath, "could not be parsed as JSON (torn or corrupt); the state was rebuilt from scratch");
       return this.emptyState();
     }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      this.onDiscard?.(this.filePath, "has an unexpected shape (not a JSON object); the state was rebuilt from scratch");
       return this.emptyState();
     }
-    return this.revive(parsed as Record<string, unknown>) ?? this.emptyState();
+    const revived = this.revive(parsed as Record<string, unknown>);
+    if (revived === null) {
+      this.onDiscard?.(this.filePath, "has an unexpected shape (failed validation); the state was rebuilt from scratch");
+      return this.emptyState();
+    }
+    return revived;
   }
 
   /** Save cursor state atomically (write tmp → rename), creating the directory if needed. */

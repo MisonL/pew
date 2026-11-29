@@ -18,6 +18,7 @@ import type { ParsedDelta } from "./claude.js";
 import { isAllZero, toNonNegInt } from "../utils/token-delta.js";
 import { clampedJsonlEndOffset, jsonlStreamBound } from "../utils/jsonl-offset.js";
 import { inclusiveAccounting } from "../utils/accounting.js";
+import { parseSourceInstant } from "../utils/time.js";
 
 /** Result of parsing the Grok unified log */
 export interface GrokFileResult {
@@ -61,18 +62,22 @@ export function normalizeGrokUsage(ctx: Record<string, unknown>): TokenDelta {
  * "2026-11-20T09:00:00Z" as a string although it is the earlier moment. Under
  * a text comparison an event could match no turn at all, and the usage then
  * fell back to the primary model or grok-unknown — the wrong model owned the
- * bucket. An unparseable value yields NaN and matches nothing, which is the
- * same answer the text form gave.
+ * bucket. Instants are read by parseSourceInstant (zone-less means UTC),
+ * matching the bucket derivation; Date.parse read zone-less values in the
+ * host zone, so the pick flipped between machines. An unparseable value
+ * matches nothing.
  */
 export function pickModelFromTimeline(
   timeline: GrokTurnTimeline | undefined,
   eventTs: string,
 ): string | null {
   if (!timeline || timeline.length === 0) return null;
-  const eventAt = Date.parse(eventTs);
+  const eventAt = parseSourceInstant(eventTs);
+  if (eventAt === null) return null;
   let chosen: string | null = null;
   for (const entry of timeline) {
-    if (Date.parse(entry.ts) <= eventAt) {
+    const at = parseSourceInstant(entry.ts);
+    if (at !== null && at <= eventAt) {
       chosen = entry.modelId;
     } else {
       break;
@@ -284,19 +289,19 @@ export async function parseGrokTurnTimeline(
     if (obj.type !== "turn_started") continue;
     const ts = typeof obj.ts === "string" ? obj.ts : null;
     const modelId = typeof obj.model_id === "string" ? obj.model_id.trim() : null;
-    // A ts that is not an instant becomes NaN in the sort comparator (which
-    // then has no total order) and compares false against every event in
-    // pickModelFromTimeline, whose early break assumes ascending entries. One
-    // such row could hide every later turn from the event it belongs to.
-    if (!ts || !modelId || !Number.isFinite(Date.parse(ts))) continue;
+    // A ts that is not an instant breaks the sort comparator (which then has
+    // no total order) and compares as null in pickModelFromTimeline, whose
+    // early break assumes ascending entries. One such row could hide every
+    // later turn from the event it belongs to.
+    if (!ts || !modelId || parseSourceInstant(ts) === null) continue;
     timeline.push({ ts, modelId });
   }
   // Chronological by instant: the timeline feeds pickModelFromTimeline, whose
   // early-exit assumes entries are ascending, and offset-bearing timestamps do
   // not sort chronologically as text.
   timeline.sort((a, b) => {
-    const at = Date.parse(a.ts), bt = Date.parse(b.ts);
-    if (at !== bt) return at < bt ? -1 : 1;
+    const at = parseSourceInstant(a.ts), bt = parseSourceInstant(b.ts);
+    if (at !== bt) return (at as number) < (bt as number) ? -1 : 1;
     return a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0;
   });
   return timeline;

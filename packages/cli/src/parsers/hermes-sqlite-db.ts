@@ -136,7 +136,6 @@ export function openHermesDb(
          started_at,
          ${["billing_provider", "billing_base_url", "cost_status", "cost_source", "estimated_cost_usd", "actual_cost_usd"].map(optional).join(", ")}
        FROM sessions
-       WHERE started_at IS NOT NULL
        ORDER BY started_at ASC`,
     );
   } catch {

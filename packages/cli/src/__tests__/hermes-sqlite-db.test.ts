@@ -33,6 +33,28 @@ describe("hermes-sqlite-db", () => {
   });
 
   describe("openHermesDb", () => {
+    it("returns sessions with a NULL started_at as rows, not silently excludes them", async () => {
+      // The query filtered `started_at IS NOT NULL`, so a session whose start
+      // was never recorded disappeared without a count or warning. The parser
+      // already documents a corrupt timestamp's fallback (the epoch), which
+      // NULL now takes too.
+      const { DatabaseSync } = await import("node:sqlite");
+      const dbPath = join(tempDir, "state.db");
+      const seed = new DatabaseSync(dbPath);
+      seed.exec(`CREATE TABLE sessions (id TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER,
+        cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER, started_at INTEGER);
+        INSERT INTO sessions VALUES ('s1','m',10,5,0,0,0,1771120749);
+        INSERT INTO sessions VALUES ('s2','m',7,3,0,0,0,NULL);`);
+      seed.close();
+
+      const { openHermesDb } = await import("../parsers/hermes-sqlite-db.js");
+      const handle = openHermesDb(dbPath);
+      expect(handle).not.toBeNull();
+      const rows = (handle as NonNullable<typeof handle>).querySessions();
+      (handle as NonNullable<typeof handle>).close();
+      expect(rows.map((r) => r.id).sort()).toEqual(["s1", "s2"]);
+    });
+
     it("should return null when database file does not exist", async () => {
       const { openHermesDb } = await import("../parsers/hermes-sqlite-db.js");
       const result = openHermesDb(join(tempDir, "nonexistent.db"));

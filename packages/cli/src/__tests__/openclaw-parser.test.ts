@@ -49,6 +49,20 @@ describe("parseOpenClawFile", () => {
     expect(result.endOffset).toBeGreaterThan(0);
   });
 
+  it("falls back to unknown for an empty or whitespace model", async () => {
+    // `"".trim()` is still "", and the upload contract rejects an empty model:
+    // the record was dropped locally with a warning and its tokens were lost.
+    const filePath = join(tempDir, "session.jsonl");
+    await writeFile(filePath, `${openclawLine({ message: {
+      model: "   ",
+      usage: { input: 5000, cacheRead: 0, cacheWrite: 0, output: 800, totalTokens: 5800 },
+    } })}\n`);
+
+    const result = await parseOpenClawFile({ filePath, startOffset: 0 });
+    expect(result.deltas).toHaveLength(1);
+    expect(result.deltas[0].model).toBe("unknown");
+  });
+
   it("does not emit records past endBound even if the file is longer", async () => {
     const filePath = join(tempDir, "bounded.jsonl");
     const first = `${openclawLine()}\n`;

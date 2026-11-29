@@ -11,7 +11,7 @@ import type { Source, TokenDelta } from "@pew/core";
 import type { ParsedDelta } from "./claude.js";
 import { isAllZero, toNonNegInt } from "../utils/token-delta.js";
 import { clampedJsonlEndOffset, jsonlStreamBound } from "../utils/jsonl-offset.js";
-import { MAX_EPOCH_MS } from "../utils/time.js";
+import { MAX_EPOCH_MS, parseSourceInstant } from "../utils/time.js";
 
 export interface CopilotOtelFileResult {
   deltas: ParsedDelta[];
@@ -48,10 +48,13 @@ function timestampFromSpan(span: Record<string, unknown>): string | null {
     }
   }
   if (typeof value === "string") {
-    const ms = Date.parse(value);
+    // parseSourceInstant reads a zone-less value as UTC; Date.parse read it in
+    // the host zone, so the same span landed in different hour buckets per
+    // machine.
+    const ms = parseSourceInstant(value);
     // The string branch needs the same range check: `+275760-09-13T00:00:00.000Z`
     // parses, and its `toISOString()` is just as unuploadable.
-    if (Number.isFinite(ms) && Math.abs(ms) <= MAX_EPOCH_MS) {
+    if (ms !== null && Math.abs(ms) <= MAX_EPOCH_MS) {
       return new Date(ms).toISOString();
     }
   }

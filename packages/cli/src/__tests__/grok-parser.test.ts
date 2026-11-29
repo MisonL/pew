@@ -398,6 +398,20 @@ describe("pickModelFromTimeline / resolveGrokModel", () => {
     expect(pickModelFromTimeline(timeline, "2026-11-20T06:30:00Z")).toBeNull();
   });
 
+  it("reads zone-less timestamps as UTC, not in the host timezone", () => {
+    // Date.parse reads "2026-11-20T10:00:00" in the host zone: it is 10:00Z
+    // here but 02:00Z on a UTC+8 host, which flipped this pick. Bucketing
+    // already treats zone-less values as UTC (parseSourceInstant); the
+    // attribution must agree or the model is chosen on one host and not
+    // another.
+    const timeline = [
+      { ts: "2026-11-20T09:00:00Z", modelId: "grok-4" },
+      { ts: "2026-11-20T12:00:00", modelId: "grok-5" },
+    ];
+    expect(pickModelFromTimeline(timeline, "2026-11-20T10:00:00")).toBe("grok-4");
+    expect(pickModelFromTimeline(timeline, "2026-11-20T13:00:00")).toBe("grok-5");
+  });
+
   it("resolveGrokModel falls back through primary to grok-unknown", () => {
     expect(
       resolveGrokModel({

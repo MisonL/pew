@@ -620,10 +620,15 @@ describe("executeSync", () => {
     for (const body of ["null", "[]", '"hello"', "{}", '{"version":1,"files":"abc"}', '{"version":1,"files":{},"hermesSqlite":5}']) {
       await mkdir(stateDir, { recursive: true });
       await writeFile(join(stateDir, "cursors.json"), body);
-      const result = await executeSync({ stateDir, deviceId: "dev-1", claudeDir: claudeRoot });
+      const warnings: string[] = [];
+      const result = await executeSync({ stateDir, deviceId: "dev-1", claudeDir: claudeRoot,
+        onProgress: (e) => { if (e.phase === "warn") warnings.push(e.message ?? ""); } });
       // The damaged state is treated as lost, so this run is a full rescan and
       // still produces the source's data.
       expect(result.sources.claude).toBe(1);
+      // The fallback must not be silent: it is a full rescan, and rotated logs
+      // make the reproduced buckets smaller.
+      expect(warnings.some((w) => /Cursor state .*cursors\.json/.test(w)), JSON.stringify(warnings)).toBe(true);
     }
   });
 
