@@ -174,6 +174,14 @@ async function sessionSyncLocked(
       sourceCounts.antigravity = snapshot.snapshots.length;
       filesScanned.antigravity = snapshot.dbCount;
       dbsScanned.antigravity = snapshot.dbCount;
+      // Readable databases still upload their sessions; the skipped ones are
+      // silently missing from this run's snapshot, which is a lie the report
+      // can avoid telling. Token sync already warns with the same numbers.
+      const skipped = snapshot.skipped;
+      if (skipped && (skipped.steps > 0 || skipped.sessions > 0 || skipped.files > 0)) {
+        onProgress?.({ source: "antigravity", phase: "warn",
+          message: `Skipped ${skipped.steps} corrupt Antigravity step(s), ${skipped.sessions} out-of-contract session(s) and ${skipped.files} unreadable database file(s); their sessions are not included and the raw database is untouched` });
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         onProgress?.({ source: "antigravity", phase: "warn",
