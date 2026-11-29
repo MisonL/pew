@@ -41,3 +41,15 @@ describe("CLI main command", () => {
     expect(names).toHaveLength(10);
   });
 });
+
+describe("source-domain parity", () => {
+  it("accepts every source core lists, so `sync --source` never rejects a supported tool", async () => {
+    // The guard both lines once carried. It was dropped while removing
+    // workbuddy from this line, which is correct: the assertion is against
+    // whichever core set the tree is built with, so it holds on both.
+    const { isSource } = await import("../cli.js");
+    const { SOURCES } = await import("@pew/core");
+    for (const source of SOURCES) expect(isSource(source), source).toBe(true);
+    expect(isSource("not-a-source")).toBe(false);
+  });
+});

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountingRecord, QueueRecord } from "@pew/core";
-import { AccountingQueue, accountingKey, planAccountingUpdates } from "../storage/accounting-queue.js";
+import { AccountingQueue, accountingKey, checkedRecord, planAccountingUpdates } from "../storage/accounting-queue.js";
 import { inclusiveAccounting } from "../utils/accounting.js";
 import { executeSync } from "../commands/sync.js";
 import { executeReset } from "../commands/reset.js";
@@ -23,6 +23,28 @@ function fixture(): AccountingRecord {
     event_id: null, evidence_snapshot_seq: null, source_revision: 1, parser_revision: 1, detail_revision: 1, basis: g.basis, groups: [g] };
 }
 function base(r = fixture()): QueueRecord { return { source: r.source, model: r.model, device_id: r.device_id, hour_start: r.hour_start, ...r.basis }; }
+
+describe("checkedRecord source domain", () => {
+  it("uses the core VALID_SOURCES set instead of a local copy", async () => {
+    // A hand-maintained list silently rejected every ledger line for a source
+    // added to core (and had to be edited by hand on the combined-deploy line
+    // to keep workbuddy readable). Unknown identities must still be refused.
+    const { VALID_SOURCES, SOURCES } = await import("@pew/core");
+    // reasoning=0 so the hermes output convention (output excludes reasoning)
+    // and the others coincide, leaving the source gate as the only variable.
+    const g = inclusiveAccounting(
+      { inputTokens: 100, cachedInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 0 },
+      { input: 100, read: 0, write: 0, output: 30, reasoning: 0 },
+      { origin: "any:usage", model: "test" },
+    );
+    const record = { details_version: 1 as const, source: "codex", model: "test", device_id: "test",
+      hour_start: "2026-09-01T00:00:00.000Z", event_id: null, evidence_snapshot_seq: null,
+      source_revision: 1, parser_revision: 1, detail_revision: 1, basis: g.basis, groups: [g] };
+    for (const source of VALID_SOURCES) expect(() => checkedRecord({ ...record, source: source as never }), source).not.toThrow();
+    for (const source of SOURCES) expect(VALID_SOURCES.has(source)).toBe(true);
+    expect(() => checkedRecord({ ...record, source: "not-a-source" as never })).toThrow();
+  });
+});
 
 describe("durable independent accounting revisions", () => {
   it.each([0, 1, 2, 3, 4].flatMap((uploaded) => [false, true].map((replay) => ({ uploaded, replay }))))(
