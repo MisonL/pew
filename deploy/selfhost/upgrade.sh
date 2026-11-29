@@ -50,6 +50,12 @@ run() {
     printf '\n'
     return 0
   fi
+  # A marker, not the bare argv: the argv log also records
+  # `docker compose config` / `config --services` probes, and "was the stack
+  # actually brought up" must not be answered by one of those.
+  printf 'RUN' >> "${PEW_UPGRADE_ARGV_LOG:-/dev/null}"
+  printf ' %s' "$@" >> "${PEW_UPGRADE_ARGV_LOG:-/dev/null}"
+  printf '\n' >> "${PEW_UPGRADE_ARGV_LOG:-/dev/null}"
   "$@"
 }
 
@@ -101,7 +107,12 @@ fi
 
 if [ "$SKIP_BACKUP" -eq 0 ]; then
   BACKUP_DIR="${PEW_BACKUP_DIR:-$HOME/pew-backups}"
-  mkdir -p "$BACKUP_DIR"
+  # A dry run must not leave the host the way it found it: creating the backup
+  # directory (and, before the run guard below, a fixed archive path inside it)
+  # is a side effect on a flag that only prints commands.
+  if [ "$DRY_RUN" -eq 0 ]; then
+    mkdir -p "$BACKUP_DIR"
+  fi
   STAMP=$(date +%F-%H%M%S)
   echo "==> backing up rqlite to $BACKUP_DIR/backup-$STAMP.db"
   # Same lock file the README's crontab uses. backup.sh archives into a FIXED
@@ -175,7 +186,17 @@ if [ "${PEW_UPGRADE_NO_RESTART:-0}" = "1" ]; then
 fi
 
 echo "==> starting the stack"
-run docker compose up -d
+# `set -e` used to abort here with only compose's own output, which hides the
+# two things that actually matter: the health wait and the provenance check are
+# now skipped, and a service that failed to start (typically migrate) leaves
+# the dependent web container on its OLD image — a "deployed" stack where part
+# of the version moved and part did not.
+if ! run docker compose up -d; then
+  echo "upgrade.sh: 'docker compose up -d' failed; the health and provenance checks below did not run" >&2
+  echo "  A service that failed to start (e.g. migrate) leaves the dependent web container on its old image." >&2
+  echo "  Inspect the stack with 'docker compose ps' and 'docker compose logs <service>', fix it, then re-run." >&2
+  exit 1
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "DRY-RUN complete"
