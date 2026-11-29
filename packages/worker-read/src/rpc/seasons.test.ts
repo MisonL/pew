@@ -257,6 +257,12 @@ describe("seasons RPC handlers", () => {
       { method: "seasons.getSnapshots", seasonId: 42 },
       { method: "seasons.getMemberSnapshots", seasonId: { x: 1 } },
       { method: "seasons.getTeamMembers", teamId: 42 },
+      // Internal helpers must share the isId length bound too: a non-empty
+      // check alone let a 101-char id through to .bind().
+      { method: "seasons.listAutoRegisterTeams", seasonId: "x".repeat(101) },
+      { method: "seasons.listRosterSyncSeasons", teamId: "x".repeat(101) },
+      { method: "seasons.getRegisteredTeamIds", seasonId: "x".repeat(101) },
+      { method: "seasons.getRosterUserIds", seasonId: "s1", teamId: "x".repeat(101) },
     ]) {
       const response = await handleSeasonsRpc(request as never, db, kv);
       expect(response.status, JSON.stringify(request)).toBe(400);
