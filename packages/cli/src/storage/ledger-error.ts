@@ -9,6 +9,7 @@
  */
 export function ledgerRecoveryMessage(what: "usage evidence" | "accounting"): string {
   return `Invalid ${what} ledger. It is kept across \`pew reset\` on purpose, so the next sync fails the same way. ` +
-    "Restore it from a backup, or move it aside to rebuild from the current logs " +
-    `(you lose pending ${what} records the logs no longer contain).`;
+    "Restore it from a backup first. Moving it aside rebuilds it from the current logs, but the ledger is also " +
+    "the watermark for already-accounted usage: the rebuild can re-send usage the server already holds " +
+    `(totals may double) and drops pending ${what} records.`;
 }
