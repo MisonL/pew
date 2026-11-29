@@ -14,6 +14,15 @@ vi.mock("@/lib/auth-helpers", () => ({
   resolveUser: vi.fn(),
 }));
 
+// The in-database admin flag. Without this mock the route reaches the real
+// D1 client, whose "not configured" error surfacing as 503 would hide the
+// definitive non-admin answers these cases assert.
+const mockAdminFlagQuery = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/d1", () => ({
+  getD1Client: () => ({ query: mockAdminFlagQuery, execute: vi.fn(), batch: vi.fn() }),
+  resetD1Client: vi.fn(),
+}));
+
 const { resolveUser } = await loadMockedAuthHelpers();
 
 const { getDbRead } = (await import("@/lib/db")) as unknown as {
@@ -33,6 +42,7 @@ describe("GET /api/admin/check", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mockAdminFlagQuery.mockResolvedValue({ results: [] });
     mockDbRead = createMockDbRead();
     vi.mocked(getDbRead).mockResolvedValue(mockDbRead);
     process.env = { ...ORIGINAL_ENV, ADMIN_EMAILS: "admin@example.com" };
@@ -135,6 +145,31 @@ describe("GET /api/admin/check", () => {
     const body = await res.json();
 
     expect(body.isAdmin).toBe(true);
+  });
+
+  it("returns 503 when the admin flag read itself fails", async () => {
+    // "Not an admin" and "could not ask the database" are different answers:
+    // returning 200 + false for the latter bounced an admin home on a blip.
+    vi.resetModules();
+    const prev = { ...process.env };
+    process.env = { ...prev, ADMIN_EMAILS: "admin@example.com" };
+    try {
+      vi.doMock("@/lib/db", () => ({
+        getDbRead: vi.fn().mockResolvedValue(mockDbRead), getDbWrite: vi.fn(), resetDb: vi.fn(),
+      }));
+      vi.doMock("@/lib/d1", () => ({
+        getD1Client: () => ({ query: vi.fn().mockRejectedValue(new Error("d1 down")) }), resetD1Client: vi.fn(),
+      }));
+      vi.doMock("@/lib/auth-helpers", () => ({
+        resolveUser: vi.fn().mockResolvedValue({ userId: "u1", email: "user@example.com", via: "session" }),
+      }));
+      const mod = await import("@/app/api/admin/check/route");
+      const res = await mod.GET(new Request("http://localhost:7020/api/admin/check"));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    } finally {
+      process.env = prev;
+    }
   });
 
   // -------------------------------------------------------------------------

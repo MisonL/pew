@@ -146,10 +146,13 @@ export default function AdminInvitesPage() {
   // ---------------------------------------------------------------------------
 
   useEffect(() => {
-    if (!adminLoading && !isAdmin) {
+    // Only a definitive "not an admin" redirects. When the check could not
+    // answer, the page renders AdminAvailabilityNotice instead of silently
+    // bouncing an admin home on a transient 5xx.
+    if (!adminLoading && adminStatus === "ok" && !isAdmin) {
       router.replace("/");
     }
-  }, [adminLoading, isAdmin, router]);
+  }, [adminLoading, adminStatus, isAdmin, router]);
 
   // ---------------------------------------------------------------------------
   // Refetch helper (after mutations)

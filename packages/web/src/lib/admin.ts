@@ -65,15 +65,31 @@ export function isAdmin(email: string | undefined | null): boolean {
  * rather than granting access.
  */
 export async function isAdminInDb(userId: string | undefined | null): Promise<boolean> {
-  if (!userId) return false;
+  const result = await isAdminInDbChecked(userId);
+  return result.status === "ok" && result.isAdmin;
+}
+
+/**
+ * Tri-state variant for the UI admin check. A database error is
+ * "unavailable", not "not an admin": folding the two together answered a
+ * transient 5xx with 200 + false, so an admin was redirected home with no
+ * explanation (the same symptom the `useAdmin` tri-state was added to fix —
+ * it could not see the difference because this function swallowed it).
+ * Authorization paths keep the fail-closed `isAdminInDb`.
+ */
+export type AdminFlagResult = { status: "ok"; isAdmin: boolean } | { status: "unavailable" };
+
+export async function isAdminInDbChecked(userId: string | undefined | null): Promise<AdminFlagResult> {
+  if (!userId) return { status: "ok", isAdmin: false };
   try {
     const { results } = await getD1Client().query<{ is_admin: number }>(
       "SELECT is_admin FROM users WHERE id = ?",
       [userId]
     );
-    return (results[0]?.is_admin ?? 0) === 1;
-  } catch {
-    return false;
+    return { status: "ok", isAdmin: (results[0]?.is_admin ?? 0) === 1 };
+  } catch (error) {
+    console.error("isAdminInDb: admin flag read failed", error);
+    return { status: "unavailable" };
   }
 }
 
