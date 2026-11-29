@@ -76,6 +76,9 @@ export async function collectClaudeSessions(
       } catch {
         continue;
       }
+      // JSON.parse("null") succeeds; a literal null line would otherwise throw
+      // on the property reads below, outside this catch.
+      if (obj === null || typeof obj !== "object") continue;
 
       const sessionId = typeof obj.sessionId === "string" ? obj.sessionId : null;
       if (!sessionId) continue;

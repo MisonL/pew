@@ -151,6 +151,9 @@ export async function parseCopilotOtelFile(opts: {
       // Malformed but terminated line — skip it and advance past it.
       return;
     }
+    // JSON.parse("null") succeeds; a literal null line would otherwise throw
+    // on the property reads below, outside this catch.
+    if (span === null || typeof span !== "object") return;
     const traceId = typeof span.traceId === "string" ? span.traceId : "";
     const spanId = typeof span.spanId === "string" ? span.spanId : "";
     const id = traceId || spanId ? `${traceId}:${spanId}` : null;

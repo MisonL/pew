@@ -61,6 +61,10 @@ export async function collectCodexSessions(
         continue;
       }
 
+      // JSON.parse("null") succeeds; a literal null line would otherwise throw
+      // on the property reads below, outside this catch.
+      if (obj === null || typeof obj !== "object") continue;
+
       totalMessages++;
 
       const type = typeof obj.type === "string" ? obj.type : null;

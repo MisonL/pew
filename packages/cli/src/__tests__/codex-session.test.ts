@@ -121,6 +121,22 @@ describe("collectCodexSessions", () => {
     expect(result).toEqual([]);
   });
 
+  it("skips a line that is literally null and still collects the session", async () => {
+    // JSON.parse("null") succeeds; the property read that follows threw
+    // outside the per-line catch and the file could never advance past it.
+    const f = join(tmpDir, "null-line.jsonl");
+    const lines = [
+      "null",
+      sessionMetaLine(),
+      responseItemLine("user", "2026-03-07T10:00:02.000Z"),
+      turnContextLine("gpt-5.4", "2026-03-07T10:00:03.000Z"),
+      responseItemLine("assistant", "2026-03-07T10:01:30.000Z"),
+    ];
+    await writeFile(f, `${lines.join("\n")}\n`);
+    const result = await collectCodexSessions(f);
+    expect(result).toHaveLength(1);
+  });
+
   it("should collect a session from a typical rollout file", async () => {
     const f = join(tmpDir, "rollout-abc.jsonl");
     const lines = [

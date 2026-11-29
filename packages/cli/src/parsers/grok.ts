@@ -171,6 +171,9 @@ export async function parseGrokLogFile(opts: {
           // Malformed but terminated line — skip and advance past it
           continue;
         }
+        // JSON.parse("null") succeeds; a literal null line would otherwise
+        // throw on the property reads below, outside this catch.
+        if (obj === null || typeof obj !== "object") continue;
 
         if (obj.msg !== "shell.turn.inference_done") continue;
 

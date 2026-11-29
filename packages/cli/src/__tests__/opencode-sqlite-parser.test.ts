@@ -119,6 +119,18 @@ describe("processOpenCodeMessages", () => {
     expect(result.maxTimeCreated).toBe(1771120822000);
   });
 
+  it("counts a null data blob as corrupt instead of silently skipping it", () => {
+    // JSON.parse("null") succeeds, so the corrupt-row probe treated a row
+    // whose blob is a literal null as valid JSON and moved on with no
+    // visible loss.
+    const rows: MessageRow[] = [
+      msgRow("msg_null", "ses_001", 1771120749059, "null"),
+    ];
+    const result = processOpenCodeMessages(rows);
+    expect(result.deltas).toHaveLength(0);
+    expect(result.skippedCorrupt).toBe(1);
+  });
+
   it("should skip messages with zero tokens", () => {
     const rows: MessageRow[] = [
       msgRow("msg_zero", "ses_001", 1771120749059, assistantData({

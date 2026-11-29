@@ -87,6 +87,16 @@ describe("parseCopilotOtelFile", () => {
     const result = await parseCopilotOtelFile({ filePath: file, startOffset: 0 });
     expect(result.skippedNoTimestamp).toBe(0);
     });
+
+  it("skips a line that is literally null and still reads later spans", async () => {
+    // JSON.parse("null") succeeds; the traceId read that follows threw
+    // outside the per-line catch and the file could never advance past it.
+    const dir = await mkdtemp(join(tmpdir(), "pew-otel-null-"));
+    const file = join(dir, "otel.jsonl");
+    await writeFile(file, "null\n" + otelSpan({ traceId: "t-null", spanId: "s-null" }) + "\n");
+    const result = await parseCopilotOtelFile({ filePath: file, startOffset: 0 });
+    expect(result.deltas).toHaveLength(1);
+  });
   
   it("parses GitHub Copilot GenAI spans with disjoint token fields", async () => {
     const filePath = join(tempDir, "otel.jsonl");

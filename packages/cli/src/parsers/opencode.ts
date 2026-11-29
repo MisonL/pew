@@ -100,6 +100,12 @@ export async function parseOpenCodeFile(opts: {
   } catch {
     return { delta: null, messageKey: null, lastTotals, unreadable: true };
   }
+  // JSON.parse("null") succeeds; the content is complete (nothing will be
+  // appended to make it readable), so treat it as an empty message rather
+  // than retrying an unreadable file forever.
+  if (msg === null || typeof msg !== "object") {
+    return { delta: null, messageKey: null, lastTotals };
+  }
 
   // Only process assistant messages
   if (msg.role !== "assistant") {

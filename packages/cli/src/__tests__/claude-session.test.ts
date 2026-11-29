@@ -75,6 +75,16 @@ describe("collectClaudeSessions", () => {
     expect(result[0].totalMessages).toBe(2);
   });
 
+  it("skips a line that is literally null and still reads later lines", async () => {
+    // JSON.parse("null") succeeds; the property read that follows threw
+    // outside the per-line catch and the file could never advance past it.
+    const f = join(tmpDir, "test-null-line.jsonl");
+    await writeFile(f, `null\n${userLine()}\n${line()}\n`);
+    const result = await collectClaudeSessions(f);
+    expect(result).toHaveLength(1);
+    expect(result[0].totalMessages).toBe(2);
+  });
+
   it("should collect a single session from one file", async () => {
     const f = join(tmpDir, "test.jsonl");
     const lines = [

@@ -18,6 +18,32 @@ describe("collectPiSessions", () => {
     await rm(testDir, { recursive: true, force: true });
   });
 
+  it("skips a line that is literally null and still reads later lines", async () => {
+    // JSON.parse("null") succeeds; the property read that follows threw
+    // outside the per-line catch and the file could never advance past it.
+    const filePath = join(sessionDir, "null-line.jsonl");
+    const lines = [
+      "null",
+      JSON.stringify({
+        type: "session",
+        version: 3,
+        id: "abc-null",
+        timestamp: "2026-04-07T04:41:54.637Z",
+        cwd: "/test/project",
+      }),
+      JSON.stringify({
+        type: "message",
+        id: "msg1",
+        parentId: null,
+        timestamp: "2026-04-07T04:42:25.000Z",
+        message: { role: "user", content: [{ type: "text", text: "Hello" }] },
+      }),
+    ];
+    await writeFile(filePath, `${lines.join("\n")}\n`);
+    const snapshots = await collectPiSessions(filePath);
+    expect(snapshots).toHaveLength(1);
+  });
+
   it("extracts session snapshot from a pi JSONL file", async () => {
     const filePath = join(sessionDir, "session.jsonl");
     const lines = [

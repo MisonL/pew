@@ -97,6 +97,17 @@ describe("codex missing timestamps", () => {
     const result = await parseCodexFile({ filePath: file, startOffset: 0 });
     expect(result.skippedNoTimestamp).toBe(1);
   });
+
+  it("skips a line that is literally null and still reads later events", async () => {
+    // JSON.parse("null") succeeds; the property read that follows threw
+    // outside the per-line catch and the file could never advance past it.
+    const dir = await mkdtemp(join(tmpdir(), "pew-codex-null-"));
+    const file = join(dir, "rollout.jsonl");
+    const row = tokenCount({ inputTokens: 10, outputTokens: 5, total_tokens: 15 });
+    await writeFile(file, sessionMeta() + "\n" + turnContext("gpt-5") + "\nnull\n" + row + "\n");
+    const result = await parseCodexFile({ filePath: file, startOffset: 0 });
+    expect(result.deltas.length).toBeGreaterThan(0);
+  });
 });
 
 describe("parseCodexFile", () => {

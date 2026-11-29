@@ -363,6 +363,27 @@ describe("BaseQueue", () => {
     expect(records).toEqual([]);
   });
 
+  it("treats a line that is literally null as corrupt instead of queuing null", async () => {
+    // JSON.parse("null") succeeds and used to push a null record: the upload
+    // engine's aggregate step then read its fields and crashed the command.
+    const corrupted: { line: string; error: unknown }[] = [];
+    const queue = new BaseQueue<TestRecord>(
+      tempDir,
+      "test.jsonl",
+      "test.state.json",
+      (line, error) => corrupted.push({ line, error }),
+    );
+    await writeFile(
+      join(tempDir, "test.jsonl"),
+      [JSON.stringify(makeRecord(1)), "null", JSON.stringify(makeRecord(2)), ""].join("\n"),
+    );
+
+    const { records } = await queue.readFromOffset(0);
+    expect(records).toEqual([makeRecord(1), makeRecord(2)]);
+    expect(corrupted).toHaveLength(1);
+    expect(corrupted[0].line).toBe("null");
+  });
+
   // ---- offset persistence ----
 
   it("should save and load upload offset", async () => {

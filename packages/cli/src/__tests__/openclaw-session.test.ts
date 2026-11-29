@@ -80,6 +80,21 @@ describe("collectOpenClawSessions", () => {
     expect(result).toEqual([]);
   });
 
+  it("skips a line that is literally null and still collects the session", async () => {
+    // JSON.parse("null") succeeds; the property read that follows threw
+    // outside the per-line catch and the file could never advance past it.
+    const f = join(tmpDir, "null-line.jsonl");
+    const lines = [
+      "null",
+      systemLine("2026-03-07T10:00:00.000Z"),
+      messageLine({ timestamp: "2026-03-07T10:05:00.000Z" }),
+      messageLine({ timestamp: "2026-03-07T10:10:00.000Z" }),
+    ];
+    await writeFile(f, `${lines.join("\n")}\n`);
+    const result = await collectOpenClawSessions(f);
+    expect(result).toHaveLength(1);
+  });
+
   it("should collect a session from a typical JSONL file", async () => {
     // Simulate path: agents/my-agent/sessions/session.jsonl
     const f = join(tmpDir, "agents", "my-agent", "sessions", "session.jsonl");

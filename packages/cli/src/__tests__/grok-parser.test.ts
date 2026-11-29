@@ -87,6 +87,18 @@ describe("grok missing timestamps", () => {
     expect(result.deltas).toHaveLength(1);
     expect(result.skippedNoTimestamp).toBe(1);
     });
+
+  it("skips a line that is literally null and still reads later events", async () => {
+    // JSON.parse("null") succeeds and returns null; the property read that
+    // follows threw outside the per-line catch, so every later line of the
+    // file stayed unparsed and the cursor never advanced past it.
+    const dir = await mkdtemp(join(tmpdir(), "pew-grok-null-"));
+    const file = join(dir, "unified.jsonl");
+    const good = JSON.stringify({msg:"shell.turn.inference_done",ts:"2026-01-01T00:00:00Z",sid:"s",ctx:{prompt_tokens:10,completion_tokens:5}});
+    await writeFile(file, "null\n" + good + "\n");
+    const result = await parseGrokLogFile({ filePath: file, startOffset: 0 });
+    expect(result.deltas).toHaveLength(1);
+  });
 });
 
 describe("normalizeGrokUsage", () => {

@@ -75,6 +75,9 @@ export async function collectOpenCodeSessions(
     } catch {
       continue;
     }
+    // JSON.parse("null") succeeds; a literal null document would otherwise
+    // throw on the property reads below.
+    if (msg === null || typeof msg !== "object") continue;
 
     totalMessages++;
 

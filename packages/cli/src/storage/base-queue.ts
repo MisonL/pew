@@ -206,7 +206,14 @@ export class BaseQueue<T> {
     const records: T[] = [];
     for (const line of lines) {
       try {
-        records.push(JSON.parse(line) as T);
+        const parsed: unknown = JSON.parse(line);
+        // JSON.parse("null") succeeds; a literal null line used to queue a
+        // null record that the upload engine's aggregate step then read
+        // fields off. Treat it like any other corrupt line.
+        if (parsed === null || typeof parsed !== "object") {
+          throw new Error("record is not an object");
+        }
+        records.push(parsed as T);
       } catch (err: unknown) {
         // Corrupted lines are skipped to avoid blocking all subsequent records.
         // The onCorruptLine callback lets callers surface a user-visible warning.

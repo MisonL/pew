@@ -68,6 +68,24 @@ describe("collectOpenCodeSessions", () => {
     expect(result).toEqual([]);
   });
 
+  it("skips a message file whose content is literally null", async () => {
+    // JSON.parse("null") succeeds; the property read that follows threw out
+    // of the collector and the remaining messages of the session were lost.
+    const dir = join(tmpDir, "ses_null");
+    await mkdir(dir);
+    await writeFile(join(dir, "msg_null.json"), "null");
+    await writeFile(
+      join(dir, "msg_user_001.json"),
+      userMsg({ time: { created: 1771120700.0 } }),
+    );
+    await writeFile(
+      join(dir, "msg_001.json"),
+      opencodeMsg({ time: { created: 1771120749.0, completed: 1771120822.0 } }),
+    );
+    const result = await collectOpenCodeSessions(dir);
+    expect(result).toHaveLength(1);
+  });
+
   it("should collect a session from multiple message files", async () => {
     const dir = join(tmpDir, "ses_001");
     await mkdir(dir);
