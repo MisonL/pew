@@ -8,6 +8,7 @@ import { getDbRead, getDbWrite } from "@/lib/db";
 import { inMemoryRateLimiter, TEAM_JOIN_RATE_LIMIT } from "@/lib/rate-limit";
 import { readJsonBody } from "@/lib/request-json";
 import { syncSeasonRosters } from "@/lib/season-roster";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 export async function POST(request: Request) {
   const authResult = await resolveUser(request);
@@ -129,7 +130,7 @@ export async function POST(request: Request) {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Teams feature not available yet — database migration pending" },
         { status: 503 },

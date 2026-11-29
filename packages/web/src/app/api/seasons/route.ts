@@ -12,6 +12,7 @@ import type { SeasonStatus } from "@pew/core";
 import { getDbRead } from "@/lib/db";
 import { deriveSeasonStatus } from "@/lib/seasons";
 import { clientIpKey, inMemoryRateLimiter, SEASONS_LIST_RATE_LIMIT } from "@/lib/rate-limit";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 const VALID_STATUSES = new Set<SeasonStatus>(["upcoming", "active", "ended"]);
 
@@ -85,7 +86,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ seasons });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json({ seasons: [] });
     }
     console.error("Failed to list seasons:", err);

@@ -13,6 +13,7 @@ import { hasRealCalendarDay } from "@/lib/date-params";
 import { deriveSeasonStatus } from "@/lib/seasons";
 import { autoRegisterTeamsForSeason } from "@/lib/auto-register";
 import { privateJson } from "@/lib/private-json";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // Validation helpers
@@ -65,7 +66,7 @@ export async function GET(request: Request) {
     return privateJson({ seasons });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }
@@ -222,7 +223,7 @@ export async function POST(request: Request) {
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }

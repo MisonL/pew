@@ -14,6 +14,7 @@ import { getDbRead, getDbWrite } from "@/lib/db";
 import { seasonSeatReassignmentSql } from "@/lib/season-roster";
 import { readJsonBody } from "@/lib/request-json";
 import { deleteTeamLogoByUrl } from "@/lib/r2";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -58,7 +59,7 @@ export async function GET(
         return await dbRead.getTeamSeasonRegistrations(teamId);
       } catch (regErr) {
         const regMsg = regErr instanceof Error ? regErr.message : "";
-        if (!regMsg.includes("no such table")) {
+        if (!isMissingTableMessage(regMsg)) {
           console.error("Failed to query season registrations:", regErr);
         }
         // Gracefully degrade — season tables may not exist yet
@@ -98,7 +99,7 @@ export async function GET(
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Teams feature not available yet — database migration pending" },
         { status: 503 },
@@ -309,7 +310,7 @@ export async function DELETE(
     return privateJson({ ok: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Teams feature not available yet — database migration pending" },
         { status: 503 },

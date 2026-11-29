@@ -12,6 +12,7 @@ import { getDbRead, getDbWrite } from "@/lib/db";
 import { hasRealCalendarDay } from "@/lib/date-params";
 import { deriveSeasonStatus } from "@/lib/seasons";
 import { syncAllRostersForSeason } from "@/lib/season-roster";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // Validation helpers
@@ -213,7 +214,7 @@ export async function PATCH(
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }
@@ -282,7 +283,7 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }

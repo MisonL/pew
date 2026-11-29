@@ -13,6 +13,7 @@ import { isAdminUser } from "@/lib/admin";
 import { getDbRead, getDbWrite } from "@/lib/db";
 import { readJsonBody } from "@/lib/request-json";
 import type { TeamRow } from "@/lib/rpc-types";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -63,7 +64,7 @@ export async function GET(request: Request) {
   } catch (err) {
     // Gracefully degrade if teams table doesn't exist yet
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json({ teams: [] });
     }
     console.error("Failed to query teams:", err);
@@ -164,7 +165,7 @@ export async function POST(request: Request) {
     }, { status: 201 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Teams feature not available yet — database migration pending" },
         { status: 503 },

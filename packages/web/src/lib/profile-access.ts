@@ -10,7 +10,7 @@
 import type { DbRead } from "@/lib/db";
 import type { AuthResult } from "@/lib/auth-helpers";
 import { isAdmin, isAdminInDb } from "@/lib/admin";
-import { MISSING_TABLE_MARKER } from "@pew/core";
+import { isMissingTableError } from "@/lib/missing-table";
 
 /**
  * Returns true if the caller is:
@@ -71,8 +71,7 @@ export class ProfileAccessUnavailableError extends Error {
  * "unavailable" (503) instead of the intended fall-through.
  */
 export function isMissingTable(err: unknown): boolean {
-  return err instanceof Error &&
-    (/no such table/i.test(err.message) || err.message.includes(MISSING_TABLE_MARKER));
+  return isMissingTableError(err);
 }
 
 function inconclusive(err: unknown): ProfileAccessUnavailableError {

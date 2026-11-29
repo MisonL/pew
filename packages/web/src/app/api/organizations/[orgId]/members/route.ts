@@ -9,6 +9,7 @@ import { resolveUser } from "@/lib/auth-helpers";
 import { unauthorizedResponse } from "@/lib/api-responses";
 import { getDbRead } from "@/lib/db";
 import { privateJson } from "@/lib/private-json";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 export async function GET(
   request: Request,
@@ -49,7 +50,7 @@ export async function GET(
     return privateJson({ members });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Organization tables not yet migrated" },
         { status: 503 }

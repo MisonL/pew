@@ -12,6 +12,7 @@ import { readJsonBody } from "@/lib/request-json";
 import { getDbRead, getDbWrite } from "@/lib/db";
 import { generateInviteCode } from "@/lib/invite";
 import { privateJson } from "@/lib/private-json";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // GET — list all invite codes
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
     return privateJson({ rows: results });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return privateJson({ rows: [] });
     }
     console.error("Failed to load invite codes:", err);

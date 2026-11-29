@@ -8,6 +8,7 @@
 
 import { NextResponse } from "next/server";
 import { getDbRead } from "@/lib/db";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 export async function GET() {
   const dbRead = await getDbRead();
@@ -28,7 +29,7 @@ export async function GET() {
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       // Table doesn't exist yet — default to required
       return NextResponse.json({ required: true });
     }

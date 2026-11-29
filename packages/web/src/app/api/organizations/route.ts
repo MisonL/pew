@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 import { resolveUser } from "@/lib/auth-helpers";
 import { getDbRead } from "@/lib/db";
 import { privateJson } from "@/lib/private-json";
-import { MISSING_TABLE_MARKER } from "@pew/core";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 export async function GET(request: Request) {
   const authResult = await resolveUser(request);
@@ -33,7 +33,7 @@ export async function GET(request: Request) {
     const msg = err instanceof Error ? err.message : "";
     // DbRead reaches this route through worker-read, which never echoes raw
     // SQL: the pre-migration database answers with a fixed marker instead.
-    if (msg.includes("no such table") || msg.includes(MISSING_TABLE_MARKER)) {
+    if (isMissingTableMessage(msg)) {
       return privateJson({ organizations: [] });
     }
     console.error("Failed to list organizations:", err);
