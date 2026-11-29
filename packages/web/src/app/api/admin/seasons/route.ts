@@ -188,7 +188,7 @@ export async function POST(request: Request) {
       // Rosters. Say so instead of a bare 201 that reads as full success.
       if (result.failed > 0) {
         autoRegistrationWarning =
-          `Season created, but ${result.failed} team(s) could not be auto-registered. Register them manually before it starts.`;
+          `Season created, but ${result.failed} team(s) could not be auto-registered. A member may already hold a seat on another team — check those teams and register them manually before it starts.`;
       }
     } catch (err) {
       // Best-effort, but not silent: an empty roster is exactly the state a

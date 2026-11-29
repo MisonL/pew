@@ -269,6 +269,26 @@ describe("autoRegisterTeamsForSeason", () => {
     expect(teamDelete![1]).toEqual([regId]);
   });
 
+  it("rolls back an empty-roster team without emitting invalid IN () SQL", async () => {
+    // A team with no members produces no seat inserts; the rollback must skip
+    // the seats delete entirely. `DELETE ... WHERE id IN ()` is a syntax
+    // error, and swallowing it read as "cleanup ran".
+    mockDbRead.getSeasonById.mockResolvedValueOnce(mockUpcomingSeason());
+    mockDbRead.getTeamOwner.mockResolvedValueOnce("owner-1");
+    mockDbRead.listAutoRegisterTeams.mockResolvedValueOnce([{ id: "team-1", created_by: "owner-1" }]);
+    mockDbRead.getTeamMemberUserIds.mockResolvedValueOnce([]);
+    mockDbWrite.batch.mockRejectedValueOnce(new Error("D1 batch failed"));
+    mockDbWrite.execute.mockResolvedValue(undefined);
+
+    const result = await autoRegisterTeamsForSeason(mockDbRead, mockDbWrite, "season-1");
+
+    expect(result.failed).toBe(1);
+    expect(mockDbWrite.execute).toHaveBeenCalledTimes(1);
+    const [teamDelete] = mockDbWrite.execute.mock.calls;
+    expect(teamDelete![0]).toContain("DELETE FROM season_teams");
+    expect(teamDelete![0]).not.toContain("IN ()");
+  });
+
   it.each([false, true])("enforces upcoming at the database write (crossed start: %s)", async (crossedStart) => {
     const sqlite = new DatabaseSync(":memory:");
     try {

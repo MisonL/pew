@@ -1,7 +1,9 @@
 /**
  * GET /api/admin/check — check if the current user is an admin.
  *
- * Returns { isAdmin: true/false }.
+ * Returns { isAdmin: true/false }, or 503 when the in-database admin flag
+ * cannot be read: "could not answer" is not the same as "not an admin", and
+ * folding the two made the client redirect admins home during a DB blip.
  * Used by client-side components to conditionally show admin UI.
  *
  * In E2E mode with admin bypass (E2E_SKIP_AUTH=true + E2E_ADMIN_BYPASS=true

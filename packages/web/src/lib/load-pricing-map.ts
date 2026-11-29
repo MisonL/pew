@@ -75,12 +75,19 @@ async function loadPricingMapUncached(db: PricingMapDb): Promise<PricingMap> {
 export async function loadPricingMap(db: PricingMapDb): Promise<PricingMap> {
   if (cached && isFresh(cached)) return cached.map;
   const startedAt = generation;
-  inflight ??= loadPricingMapUncached(db).then((map) => {
-    // A load that began before a reset carries the stale catalogue; dropping
-    // it leaves the cache empty so the next caller refetches the new one.
-    if (startedAt === generation) cached = { map, at: Date.now() };
-    inflight = null;
-    return map;
-  });
+  if (!inflight) {
+    const started = loadPricingMapUncached(db).then((map) => {
+      // A load that began before a reset carries the stale catalogue; dropping
+      // it leaves the cache empty so the next caller refetches the new one.
+      if (startedAt === generation) cached = { map, at: Date.now() };
+      // Clear only this load's entry: a reset already replaced `inflight` with
+      // a post-reset load, and clearing that one too (as an unconditional
+      // assignment did) dropped its entry and made the next caller start a
+      // redundant third fetch.
+      if (inflight === started) inflight = null;
+      return map;
+    });
+    inflight = started;
+  }
   return inflight;
 }
