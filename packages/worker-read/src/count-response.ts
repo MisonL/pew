@@ -1,3 +1,8 @@
+import { MISSING_TABLE_MARKER } from "@pew/core";
+
+/** Re-exported so the read worker and the web app share one string. */
+export { MISSING_TABLE_MARKER };
+
 const COUNT_FIELDS = new Set([
   "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens",
   "input_total_tokens", "output_total_tokens", "cache_read_input_tokens", "cache_write_input_tokens",
@@ -11,6 +16,7 @@ const COUNT_FIELDS = new Set([
 ].flatMap((name) => [name, name.replace(/_([a-z0-9])/g, (_match, letter: string) => letter.toUpperCase())]));
 
 class UnsafeCountError extends Error {}
+
 
 // Runs on every RPC response body, and on an annotated usage window that body
 // can be hundreds of MB, so the walk is allocation-free: `Object.entries`
@@ -74,6 +80,10 @@ export async function checkedCountResponse(result: Promise<Response>): Promise<R
     requireSafeCounts(JSON.parse(body));
     return new Response(body, response);
   } catch (error) {
-    return Response.json({ error: error instanceof UnsafeCountError ? error.message : "Internal server error" }, { status: 500 });
+    if (error instanceof UnsafeCountError) return Response.json({ error: error.message }, { status: 500 });
+    if (error instanceof Error && /no such table/i.test(error.message)) {
+      return Response.json({ error: MISSING_TABLE_MARKER }, { status: 500 });
+    }
+    return Response.json({ error: "Internal server error" }, { status: 500 });
   }
 }

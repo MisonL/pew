@@ -10,6 +10,7 @@
 import type { DbRead } from "@/lib/db";
 import type { AuthResult } from "@/lib/auth-helpers";
 import { isAdmin, isAdminInDb } from "@/lib/admin";
+import { MISSING_TABLE_MARKER } from "@pew/core";
 
 /**
  * Returns true if the caller is:
@@ -60,8 +61,18 @@ export class ProfileAccessUnavailableError extends Error {
   }
 }
 
-function isMissingTable(err: unknown): boolean {
-  return err instanceof Error && /no such table/i.test(err.message);
+/**
+ * "This database predates the migration", as it reaches an API route.
+ *
+ * A direct D1 read surfaces the raw `no such table` text. The DbRead path
+ * (worker-read) masks every SQL error as "Internal server error" so details
+ * never leak, and carries a fixed marker instead; matching only the raw text
+ * made this branch unreachable there, so an unmigrated database answered
+ * "unavailable" (503) instead of the intended fall-through.
+ */
+export function isMissingTable(err: unknown): boolean {
+  return err instanceof Error &&
+    (/no such table/i.test(err.message) || err.message.includes(MISSING_TABLE_MARKER));
 }
 
 function inconclusive(err: unknown): ProfileAccessUnavailableError {
