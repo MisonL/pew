@@ -313,7 +313,7 @@ shell 里残留的 `PEW_HOST`。
 ```bash
 # 0) 先备份：第 4 步的恢复路径以这份归档为前提。第 1 步的 rm 不带 -v，卷会保留，
 #    但没有备份就得多绕一圈临时起回单节点。
-bash ./backup.sh /var/backups/pew/pre-cluster-$(date +%F).db
+bash ./backup.sh $HOME/pew-backups/pre-cluster-$(date +%F).db
 
 # 1) 下线并删除旧的单节点容器（不带 -v，保留 rqlite-data 卷以便回退）
 docker compose --profile single stop rqlite
@@ -677,10 +677,13 @@ backup.sh 在容器内用 `rqlite -u "$USER:$PASS"`，rqlite 10.5.3 按 `:` 切�
 # 手动一次（默认写到 deploy/selfhost/backup-YYYY-MM-DD.db）
 bash deploy/selfhost/backup.sh
 # 指定路径（父目录不存在会自动创建）
-bash deploy/selfhost/backup.sh /var/backups/pew/pew.db
+bash deploy/selfhost/backup.sh $HOME/pew-backups/pew.db
 # cron（每天 03:17，失败退出码非零，可接告警）
-17 3 * * * cd /path/to/pew && flock -n /tmp/pew-backup.lock bash deploy/selfhost/backup.sh /var/backups/pew/backup-$(date +\%F).db
+17 3 * * * cd /path/to/pew && flock -n /tmp/pew-backup.lock bash deploy/selfhost/backup.sh $HOME/pew-backups/backup-$(date +\%F).db
 ```
+
+`upgrade.sh` 的自动备份默认也写到 `$HOME/pew-backups`（`PEW_BACKUP_DIR` 可覆盖），与上例
+同目录；保留策略要覆盖两边的产物，否则升级备份会和 cron 备份一起累积。
 
 注意事项：
 
@@ -705,7 +708,7 @@ bash deploy/selfhost/backup.sh /var/backups/pew/pew.db
   失败并提示；反之亦然，不会把两边的归档互相删掉。
 - **备份会按天累积，保留策略由 cron 承担**：单个归档约等于数据库大小（实测 34 MB），
   每日备份不清理会缓慢吃满磁盘。在备份命令旁挂一条保留规则，例如只保留 14 天：
-  `find /var/backups/pew -maxdepth 1 -name 'backup-*.db' -mtime +14 -delete`。
+  `find $HOME/pew-backups -maxdepth 1 -name 'backup-*.db' -mtime +14 -delete`。
   凭据备份（`.env`/`.rqlite-auth.json`）有各自独立的目录与保留期，不要用同一条 `find` 混删。
 - **凭据经环境变量传入容器**（`docker exec -e RQLITE_USERNAME -e RQLITE_PASSWORD`）：宿主
   `docker compose exec` 的 argv 里只有变量名，值走环境，所以宿主 `ps` 与 shell history 都看不到，
@@ -789,7 +792,7 @@ chmod 600 "./backup-$(date +%F).db"   # 备份含全部 password_hash/api_key，
 经 Raft 正常应用（已实测：恢复后备份后的写入行消失，只剩备份时点的数据）。鉴权开启时凭据
 同样经容器环境变量传入（`-e VAR`），不要把 `-u user:pass` 放进 argv（宿主 `ps` 可见）。
 备份文件路径按 backup.sh 的实际产物位置写：默认在 `deploy/selfhost/` 下，或你 cron 指定的
-目录——下例假设 `/var/backups/pew/`。
+目录——下例假设 `$HOME/pew-backups/`。
 
 ```bash
 # compose 文件与 .env 都在 deploy/selfhost/；compose 不会向下搜索，先 cd 过来。
@@ -800,7 +803,7 @@ set -a; . ./.env; set +a   # 恢复命令带 -u，需先导出 .env 凭据
 # rqlite-N（请求会转发给 leader，.restore 经 Raft 应用到全部节点）；backup.sh 是按
 # COMPOSE_PROFILES 自动选的，本 runbook 是人手执行，不会自动换。
 # 0. 恢复前先给当前库做一次备份：恢复会覆盖现有数据，这一步是唯一回退点。
-bash ./backup.sh /var/backups/pew/pre-restore-$(date +%F-%H%M).db
+bash ./backup.sh $HOME/pew-backups/pre-restore-$(date +%F-%H%M).db
 # 1. 停应用（读写都停，避免恢复期间写入；d1-http 是写后端，必须一起停）
 docker compose stop web read ingest scheduler d1-http
 # 2. 把备份放进 rqlite 容器（rqlite 保持运行，.restore 不需要停它）。
@@ -810,7 +813,7 @@ docker compose stop web read ingest scheduler d1-http
 #       rqlite 以 uid 1000(rqlite) 运行，读不了 0600 的 root 文件——不 chown 直接
 #       .restore 必然 permission denied（实测 rqlite:10.5.3 + compose cp 复现）。
 docker compose exec -T rqlite rm -f /rqlite/file/restore.db
-docker compose cp /var/backups/pew/backup-2026-10-11.db rqlite:/rqlite/file/restore.db
+docker compose cp $HOME/pew-backups/backup-2026-10-11.db rqlite:/rqlite/file/restore.db
 docker compose exec -T -u root rqlite chown rqlite:rqlite /rqlite/file/restore.db
 # 3. 用点命令恢复（鉴权开启时必须带 -u user:pass）。REPL 失败也返回 0（与 backup 同款：
 #    ERR! 后仍 exit 0），必须断言输出含成功字样，否则下面的"起应用"会在未恢复的库上运行。

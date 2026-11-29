@@ -728,6 +728,55 @@ is the one that explains it.
     land its pre-write snapshot after the write's `mutate` and revert the
     cache (the race 58ba9644 closed on the invite page).
 
+### Review round 63 (2026-11-29)
+
+- 2026-11-29 — the bulk roster sync re-checks team membership in its delete.
+    Round 62 added the guard on the event-driven path only; admin Sync Rosters
+    and the allow_roster_changes backfill still removed a seat from a stale
+    read, so a user who left and rejoined lost their live seat.
+- 2026-11-29 — a JSON line that is literally `null` no longer wedges a file.
+    `JSON.parse("null")` succeeds, so the property read after each per-line
+    parse threw outside its catch: the file never advanced past that line
+    (grok, codex and the claude/pi/codex/openclaw session readers), a queue
+    line pushed a null record the aggregate step crashed on, and an OpenCode
+    message file of `null` failed its session. Every line-scoped parse now
+    requires an object; Copilot CLI's telemetry buffer treats a null block as
+    complete-and-unusable instead of an incomplete one it re-reads forever.
+- 2026-11-29 — every "schema predates the migration" branch accepts the read
+    Worker's marker. Only two callers matched `MISSING_TABLE_MARKER`; the other
+    35 still matched the raw SQL text the DbRead path never returns, so a
+    pre-migration database answered 500 instead of the chosen 503/fallback.
+    Centralized in `lib/missing-table.ts`, with the organizations listing now
+    covered by a direct test.
+- 2026-11-29 — Hermes sessions whose `started_at` is NULL are counted instead
+    of dropped by the query's `IS NOT NULL` filter; they take the parser's
+    documented epoch fallback.
+- 2026-11-29 — an OpenClaw message with an empty or whitespace model falls back
+    to `unknown` instead of an empty-string bucket the upload contract rejects
+    (the record was dropped locally, losing its tokens).
+- 2026-11-29 — a discarded `cursors.json` or `session-cursors.json` is
+    reported. The fallback to an empty state is a full rescan, and with rotated
+    logs the reproduced buckets upload smaller; the warning now says so.
+- 2026-11-29 — Grok model attribution and Copilot OTel span timestamps read
+    zone-less values as UTC (`parseSourceInstant`), not in the host timezone,
+    so the same log picks the same model and hour bucket on every machine.
+- 2026-11-29 — pricing: the never-published sentinel no longer renders as
+    "Updated 1/1/1970" (`NEVER_SYNCED_AT` moved to @pew/core); a pre-reset
+    load settling no longer clears the post-reset request's in-flight entry
+    (which caused a redundant third fetch); the double-KV-failure skip path
+    reports never-synced instead of `lastSyncedAt: now`.
+- 2026-11-29 — worker-read: the four internal season helpers share the `isId`
+    bound instead of a non-empty check.
+- 2026-11-29 — wording and docs: failed auto-registration names the likely
+    member conflict; `docs/30` and `AGENTS.md` name the reusable `nocoo/base-ci`
+    quality workflow instead of retired api-e2e/browser-e2e jobs; the selfhost
+    README's backup examples use `$HOME/pew-backups`, matching `upgrade.sh`.
+- 2026-11-29 — reviewed and left as is (verified): the account-delete partial
+    batch retry window is documented in the route comment; direct-connect
+    `X-Forwarded-For` rotation is a documented prerequisite in the selfhost
+    README and hardening docs; L2/L3 folded into the reusable quality workflow;
+    worker-read tests were already typechecked by `tsconfig.test.json`.
+
 ### Review round 62 (2026-11-28)
 
 - 2026-11-28 — an unreadable Antigravity database no longer tombstones the
@@ -739,11 +788,11 @@ is the one that explains it.
     first-pass fingerprint read is isolated the same way (an EACCES there used
     to abort the whole source), and session sync warns about skipped files
     instead of silently missing their sessions.
-- 2026-11-28 — Hermes evidence accounting uses the evidence endpoint's model
-    domain. The evidence record normalizes the model (`usageLabel`), but the
-    accounting group carried the raw name; the server's base match is an exact
-    `model = ?`, so a name that normalizes to `unknown` (or is simply different)
-    could never match its own base and retried forever.
+- 2026-11-28 — Hermes evidence accounting groups use the evidence endpoint's
+    model spelling. Round 63 corrected this entry: the server's base match binds
+    the accounting *record* model (already normalized), not the group model, so
+    there was never a base-match failure — the change only makes the displayed
+    group model agree with the record.
 - 2026-11-28 — the ledger recovery message warns that moving the ledger aside
     replays already-accounted usage. The evidence/accounting ledgers are also
     Hermes' allocation watermark, so "move it aside" alone invited a double
