@@ -78,6 +78,10 @@ async function readScopeNode(filePath: string): Promise<CodexScopeNode> {
       } catch {
         continue;
       }
+      // JSON.parse("null") succeeds; the header read below would throw outside
+      // this catch, and the broad read-failure catch treats that as a torn
+      // header and falls back to the filename identity.
+      if (obj === null || typeof obj !== "object") continue;
       if (obj.type !== "session_meta") continue;
       const payload = obj.payload as Record<string, unknown> | undefined;
       if (!payload) break;

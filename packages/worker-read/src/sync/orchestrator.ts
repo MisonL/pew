@@ -214,8 +214,12 @@ export async function syncDynamicPricing(
       return {
         ok: false,
         entriesWritten: 0,
+        // The meta read failed too, so there is no known last publication:
+        // the zero instant says "never published", while `now` would claim a
+        // sync that did not happen (the same rule as the unreadable-meta
+        // path below).
         meta: published ?? {
-          lastSyncedAt: now, modelCount: 0, baselineCount: (baseline as DynamicPricingEntry[]).length,
+          lastSyncedAt: NEVER_SYNCED_AT, modelCount: 0, baselineCount: (baseline as DynamicPricingEntry[]).length,
           openRouterCount: 0, modelsDevCount: 0,
           lastErrors: [...errors.map((e) => ({ ...e, at: now })), { source: "kv" as const, at: now, message }],
         },

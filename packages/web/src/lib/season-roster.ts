@@ -206,9 +206,14 @@ export async function syncAllRostersForSeason(
     // Remove departed members
     for (const userId of seasonUserIds) {
       if (!currentUserIds.has(userId)) {
+        // Same re-check as the event-driven sync above: a member who left and
+        // rejoined between the read and this write still holds a live seat, so
+        // the removal only applies when the membership is still gone.
         await dbWrite.execute(
-          "DELETE FROM season_team_members WHERE season_id = ? AND team_id = ? AND user_id = ?",
-          [seasonId, team_id, userId],
+          `DELETE FROM season_team_members
+           WHERE season_id = ? AND team_id = ? AND user_id = ?
+             AND NOT EXISTS (SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?)`,
+          [seasonId, team_id, userId, team_id, userId],
         );
         // Re-offer for the same reason the event-driven sync does, and to make
         // the result independent of the order the teams are visited in: a team

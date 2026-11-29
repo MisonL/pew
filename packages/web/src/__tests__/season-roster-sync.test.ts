@@ -456,6 +456,46 @@ describe("syncAllRostersForSeason", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM season_team_members").get()).toEqual({ n: 0 });
   });
 
+  it("bulk sync does not delete a member who rejoined between the reads and the writes", async () => {
+    // Mirror of the event-driven guard: the delete loop trusts a member list
+    // read earlier. A member who left (recorded as departed) and rejoined
+    // before this delete runs still holds a live seat; deleting it makes the
+    // snapshot show the user left and drops their season access.
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE seasons (id TEXT PRIMARY KEY, start_date TEXT, end_date TEXT, allow_roster_changes INTEGER DEFAULT 0);
+      CREATE TABLE teams (id TEXT PRIMARY KEY);
+      CREATE TABLE season_teams (id TEXT PRIMARY KEY, season_id TEXT, team_id TEXT);
+      CREATE TABLE team_members (team_id TEXT, user_id TEXT, PRIMARY KEY (team_id, user_id));
+      CREATE TABLE season_team_members (id TEXT PRIMARY KEY, season_id TEXT, team_id TEXT, user_id TEXT,
+        UNIQUE (season_id, user_id));
+    `);
+    db.exec(`
+      INSERT INTO seasons VALUES ('season-1', '2000-01-01T00:00:00Z', '2999-12-31T00:00:00Z', 1);
+      INSERT INTO teams VALUES ('team-1');
+      INSERT INTO season_teams VALUES ('st1','season-1','team-1');
+      INSERT INTO team_members VALUES ('team-1','user-1');
+      INSERT INTO season_team_members VALUES ('r0','season-1','team-1','user-1');
+    `);
+
+    // Stale snapshot: user-1 was absent when the member list was read.
+    mockDbRead.getRegisteredTeamIds.mockResolvedValueOnce(["team-1"]);
+    mockDbRead.getTeamMemberUserIds.mockResolvedValueOnce([]);
+    mockDbRead.getRosterUserIds.mockResolvedValueOnce(["user-1"]);
+
+    await syncAllRostersForSeason(mockDbRead as never, mockDbWrite as never, "season-1");
+
+    const calls = mockDbWrite.execute.mock.calls as Array<[string, unknown[]]>;
+    for (const [sql, params] of calls) {
+      db.prepare(sql).run(...(params as Array<string | number | null>));
+    }
+
+    // The rejoin landed in team_members before the delete executed, so the
+    // live seat must survive.
+    expect(db.prepare("SELECT team_id, user_id FROM season_team_members").all())
+      .toEqual([{ team_id: "team-1", user_id: "user-1" }]);
+  });
+
   it("should handle multiple teams", async () => {
     mockDbRead.getRegisteredTeamIds.mockResolvedValueOnce(["team-1", "team-2"]);
     mockDbRead.getTeamMemberUserIds.mockResolvedValueOnce(["user-1"]);

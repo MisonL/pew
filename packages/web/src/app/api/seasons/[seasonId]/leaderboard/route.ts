@@ -25,6 +25,7 @@ import type {
   SeasonTeamSessionStatsRow,
   SeasonMemberSessionStatsRow,
 } from "@/lib/rpc-types";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -69,7 +70,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  */
 function logSessionEnrichmentFailure(err: unknown): void {
   const message = err instanceof Error ? err.message : String(err);
-  if (/no such table: session_records/i.test(message)) return;
+  // The raw SQL text names the table so the silence is provably scoped; the
+  // read Worker's marker does not (and only appears when the DbRead path
+  // answers, where every SQL fault is masked), so it silences too.
+  if (isMissingTableMessage(message)) return;
   console.error("Season leaderboard session stats unavailable:", err);
 }
 
@@ -390,7 +394,7 @@ export async function GET(
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }

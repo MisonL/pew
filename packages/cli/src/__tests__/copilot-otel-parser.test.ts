@@ -87,6 +87,28 @@ describe("parseCopilotOtelFile", () => {
     const result = await parseCopilotOtelFile({ filePath: file, startOffset: 0 });
     expect(result.skippedNoTimestamp).toBe(0);
     });
+
+  it("skips a line that is literally null and still reads later spans", async () => {
+    // JSON.parse("null") succeeds; the traceId read that follows threw
+    // outside the per-line catch and the file could never advance past it.
+    const dir = await mkdtemp(join(tmpdir(), "pew-otel-null-"));
+    const file = join(dir, "otel.jsonl");
+    await writeFile(file, "null\n" + otelSpan({ traceId: "t-null", spanId: "s-null" }) + "\n");
+    const result = await parseCopilotOtelFile({ filePath: file, startOffset: 0 });
+    expect(result.deltas).toHaveLength(1);
+  });
+
+  it("reads a zone-less startTime string as UTC, not in the host timezone", async () => {
+    // Date.parse reads "2026-03-16T10:40:00" in the host zone; the same span
+    // then lands in a different hour bucket per machine. The project rule is
+    // zone-less = UTC (parseSourceInstant), used by the bucket derivation.
+    const dir = await mkdtemp(join(tmpdir(), "pew-otel-tz-"));
+    const file = join(dir, "otel.jsonl");
+    await writeFile(file, otelSpan({ traceId: "t-tz", spanId: "s-tz", startTime: "2026-03-16T10:40:00" }) + "\n");
+    const result = await parseCopilotOtelFile({ filePath: file, startOffset: 0 });
+    expect(result.deltas).toHaveLength(1);
+    expect(result.deltas[0]!.timestamp).toBe("2026-03-16T10:40:00.000Z");
+  });
   
   it("parses GitHub Copilot GenAI spans with disjoint token fields", async () => {
     const filePath = join(tempDir, "otel.jsonl");

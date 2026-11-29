@@ -88,6 +88,19 @@ describe("parseOpenCodeFile", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it("treats a file whose content is literally null as complete but empty", async () => {
+    // JSON.parse("null") succeeds; the role read that follows threw out of
+    // the parser. The content is complete (nothing more will be appended to
+    // understand), so it must not be flagged unreadable either — an unreadable
+    // file is retried forever.
+    const filePath = join(tempDir, "msg_null.json");
+    await writeFile(filePath, "null");
+    const result = await parseOpenCodeFile({ filePath, lastTotals: null });
+    expect(result.delta).toBeNull();
+    expect(result.messageKey).toBeNull();
+    expect(result.unreadable).toBeUndefined();
+  });
+
   it("should parse an assistant message with tokens", async () => {
     const filePath = join(tempDir, "msg_001.json");
     await writeFile(filePath, opencodeMsg());

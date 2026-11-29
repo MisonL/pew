@@ -83,6 +83,35 @@ describe("BaseCursorStore", () => {
     await expect(store.load()).rejects.toThrow(/Cannot read cursor state/);
   });
 
+  it("reports a discarded state file through onDiscard", async () => {
+    // The fallback to emptyState is a full rescan with no line of output; if
+    // raw logs rotated since, the rescan under-counts and those buckets are
+    // uploaded smaller. The operator deserves to hear it from the store.
+    const filePath = join(tempDir, "test.json");
+    const discards: Array<{ path: string; reason: string }> = [];
+    const store = new BaseCursorStore<TestState>(filePath, emptyState, {
+      onDiscard: (path, reason) => discards.push({ path, reason }),
+    });
+
+    await writeFile(filePath, "{{{corrupted");
+    await store.load();
+    expect(discards).toHaveLength(1);
+    expect(discards[0].path).toBe(filePath);
+    expect(discards[0].reason).toMatch(/parse/i);
+
+    await writeFile(filePath, "null");
+    await store.load();
+    expect(discards).toHaveLength(2);
+    expect(discards[1].reason).toMatch(/shape/i);
+
+    // A healthy file (and a missing one) stays quiet.
+    await writeFile(filePath, JSON.stringify({ version: 1, data: "ok" }));
+    await store.load();
+    await rm(filePath);
+    await store.load();
+    expect(discards).toHaveLength(2);
+  });
+
   it("should expose filePath", () => {
     const filePath = join(tempDir, "test.json");
     const store = new BaseCursorStore<TestState>(filePath, emptyState);

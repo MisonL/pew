@@ -110,7 +110,12 @@ export function processOpenCodeMessages(
       // watermark advance past an unreadable record of usage with nothing
       // reported. Counting it makes the loss visible instead.
       if (row.role === null) {
-        try { JSON.parse(row.data); } catch { skippedCorrupt++; }
+        // JSON.parse("null") succeeds, so the probe must also require an
+        // object: a literal null blob is just as unreadable as a broken one.
+        try {
+          const parsed: unknown = JSON.parse(row.data);
+          if (parsed === null || typeof parsed !== "object") skippedCorrupt++;
+        } catch { skippedCorrupt++; }
       }
       continue;
     }

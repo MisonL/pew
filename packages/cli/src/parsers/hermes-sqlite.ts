@@ -54,8 +54,13 @@ export interface SessionRow extends HermesBilling {
   cache_read_tokens: number;
   cache_write_tokens: number;
   reasoning_tokens: number;
-  /** Unix timestamp (seconds since epoch) when session started */
-  started_at: number;
+  /**
+   * Unix timestamp (seconds since epoch) when session started.
+   *
+   * NULL when Hermes never recorded a start. The row is still returned: its
+   * usage lands under the epoch fallback below instead of disappearing.
+   */
+  started_at: number | null;
 }
 
 /**

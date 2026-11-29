@@ -11,6 +11,7 @@ import { getDbRead, getDbWrite } from "@/lib/db";
 import { readJsonBody } from "@/lib/request-json";
 import { deriveSeasonStatus } from "@/lib/seasons";
 import { seasonSeatReassignmentSql } from "@/lib/season-roster";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // POST — register team for season
@@ -174,7 +175,7 @@ export async function POST(
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }
@@ -305,7 +306,7 @@ export async function DELETE(
     return NextResponse.json({ deleted: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }

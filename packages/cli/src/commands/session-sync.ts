@@ -157,7 +157,10 @@ async function sessionSyncLocked(
 ): Promise<SessionSyncResult> {
   const { stateDir, onProgress } = opts;
 
-  const cursorStore = new SessionCursorStore(stateDir);
+  const cursorStore = new SessionCursorStore(stateDir, {
+    onDiscard: (path, reason) => onProgress?.({ source: "all", phase: "warn",
+      message: `Session cursor state ${path} ${reason}. Every session file is rescanned; sessions whose files have since been deleted are no longer reported.` }),
+  });
   const queue = new SessionQueue(stateDir, opts.onCorruptLine);
   const cursors = Object.fromEntries(Object.entries(await cursorStore.load()).filter(([key]) => key !== "zcodeSqlite")) as SessionCursorState;
   const activePaths = [opts.claudeDir, opts.codexSessionsDir, ...(opts.multicaCodexDirs ?? []),

@@ -197,6 +197,9 @@ export async function parseCodexFile(opts: {
       } catch {
         continue;
       }
+      // JSON.parse("null") succeeds; a literal null line would otherwise throw
+      // on the property reads below, outside this catch.
+      if (obj === null || typeof obj !== "object") continue;
 
       const type = typeof obj.type === "string" ? obj.type : null;
       const timestamp = typeof obj.timestamp === "string" ? obj.timestamp : null;

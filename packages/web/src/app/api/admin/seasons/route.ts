@@ -13,6 +13,7 @@ import { hasRealCalendarDay } from "@/lib/date-params";
 import { deriveSeasonStatus } from "@/lib/seasons";
 import { autoRegisterTeamsForSeason } from "@/lib/auto-register";
 import { privateJson } from "@/lib/private-json";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // Validation helpers
@@ -65,7 +66,7 @@ export async function GET(request: Request) {
     return privateJson({ seasons });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }
@@ -187,7 +188,7 @@ export async function POST(request: Request) {
       // Rosters. Say so instead of a bare 201 that reads as full success.
       if (result.failed > 0) {
         autoRegistrationWarning =
-          `Season created, but ${result.failed} team(s) could not be auto-registered. Register them manually before it starts.`;
+          `Season created, but ${result.failed} team(s) could not be auto-registered. A member may already hold a seat on another team — check those teams and register them manually before it starts.`;
       }
     } catch (err) {
       // Best-effort, but not silent: an empty roster is exactly the state a
@@ -222,7 +223,7 @@ export async function POST(request: Request) {
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }

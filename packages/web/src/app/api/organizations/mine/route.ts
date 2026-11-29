@@ -9,6 +9,7 @@ import { resolveUser } from "@/lib/auth-helpers";
 import { unauthorizedResponse } from "@/lib/api-responses";
 import { isAdminUser } from "@/lib/admin";
 import { getDbRead } from "@/lib/db";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 export async function GET(request: Request) {
   const authResult = await resolveUser(request);
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json({ organizations: [] });
     }
     console.error("Failed to list user organizations:", err);

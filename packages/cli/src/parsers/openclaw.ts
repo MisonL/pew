@@ -97,7 +97,9 @@ export async function parseOpenClawFile(opts: {
       }
 
       const model =
-        typeof msg.model === "string" ? msg.model.trim() : "unknown";
+        typeof msg.model === "string" && msg.model.trim()
+          ? msg.model.trim()
+          : "unknown";
 
       const tokens: TokenDelta = {
         inputTokens:

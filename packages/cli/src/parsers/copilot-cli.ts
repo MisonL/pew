@@ -77,9 +77,16 @@ export async function parseCopilotCliFile(opts: {
     if (jsonLines.length === 0) return true;
     const raw = jsonLines.join("\n");
     try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed.kind === "assistant_usage") {
-        const delta = extractUsageDelta(parsed, () => {
+      const parsed = JSON.parse(raw) as unknown;
+      // JSON.parse("null") succeeds; the block is complete but unusable.
+      // Treating it like an incomplete block re-read it forever when the
+      // file ended there, so flush and move on.
+      if (parsed === null || typeof parsed !== "object") {
+        jsonLines = [];
+        return true;
+      }
+      if ((parsed as Record<string, unknown>).kind === "assistant_usage") {
+        const delta = extractUsageDelta(parsed as Record<string, unknown>, () => {
           skippedNoTimestamp++;
         });
         if (delta) deltas.push(delta);
@@ -171,8 +178,12 @@ export async function parseCopilotCliFile(opts: {
   // is complete and parses — leaving it unread would drop that usage until the
   // file grows again, which may be never. The flush is limited to that case so
   // a trailing fragment that could be a log line (above) keeps its rewind.
-  if (collectingJson && pending.length > 0) {
-    jsonLines.push(pending.toString("utf8"));
+  if (collectingJson && (pending.length > 0 || jsonLines.length > 0)) {
+    if (pending.length > 0) jsonLines.push(pending.toString("utf8"));
+    // A complete line already collected also reaches here: a block that is a
+    // bare JSON scalar (a literal null telemetry event) contains no "}" to
+    // trigger the in-loop flush, and without this attempt the file rewinded
+    // one marker back on every sync.
     if (tryFlushJson()) {
       collectingJson = false;
       bytesConsumed += pending.length;

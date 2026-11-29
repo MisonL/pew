@@ -83,6 +83,22 @@ describe("parseCopilotCliFile", () => {
     expect(result.endOffset).toBe(content.length);
   });
 
+  it("consumes a telemetry block whose body is literally null", async () => {
+    // JSON.parse("null") succeeds; reading `.kind` off it threw, the catch
+    // read that as "still accumulating", and a file ending on such a block
+    // re-extended forever one marker back. The block is complete — just
+    // unusable — so it must be discarded and the offset advance.
+    const filePath = join(tempDir, "process-null.log");
+    const content =
+      "2026-03-16T10:40:00.959Z [Telemetry] cli.telemetry:\nnull\n";
+    await writeFile(filePath, content);
+
+    const result = await parseCopilotCliFile({ filePath, startOffset: 0 });
+
+    expect(result.deltas).toHaveLength(0);
+    expect(result.endOffset).toBe(Buffer.byteLength(content));
+  });
+
   it("extracts one delta from a single assistant_usage block", async () => {
     const filePath = join(tempDir, "process-123.log");
     const content = buildLogWithUsage({

@@ -58,9 +58,10 @@ function reviveSessionCursorState(state: Record<string, unknown>): SessionCursor
  * Stored at ~/.config/pew/session-cursors.json
  */
 export class SessionCursorStore extends BaseCursorStore<SessionCursorState> {
-  constructor(storeDir: string) {
+  constructor(storeDir: string, opts: { onDiscard?: (filePath: string, reason: string) => void } = {}) {
     super(join(storeDir, CURSORS_FILE), () => ({ version: 1, files: {}, updatedAt: null }), {
       revive: reviveSessionCursorState,
+      onDiscard: opts.onDiscard,
     });
   }
 }

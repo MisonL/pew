@@ -10,6 +10,7 @@ import { resolveAdmin } from "@/lib/admin";
 import { readJsonBody } from "@/lib/request-json";
 import { getDbRead, getDbWrite } from "@/lib/db";
 import { privateJson } from "@/lib/private-json";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // Validation helpers
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
     return privateJson({ organizations });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Organization tables not yet migrated" },
         { status: 503 }
@@ -134,7 +135,7 @@ export async function POST(request: Request) {
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Organization tables not yet migrated" },
         { status: 503 }

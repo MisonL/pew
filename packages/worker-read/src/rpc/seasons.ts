@@ -738,7 +738,7 @@ export async function handleSeasonsRpc(
 ): Promise<Response> {
   switch (request.method) {
     case "seasons.listAutoRegisterTeams": {
-      if (typeof request.seasonId !== "string" || !request.seasonId) {
+      if (!isId(request.seasonId)) {
         return Response.json({ error: "seasonId is required" }, { status: 400 });
       }
       const rows = await db.prepare(
@@ -749,7 +749,7 @@ export async function handleSeasonsRpc(
       return Response.json({ result: rows.results });
     }
     case "seasons.listRosterSyncSeasons": {
-      if (typeof request.teamId !== "string" || !request.teamId) {
+      if (!isId(request.teamId)) {
         return Response.json({ error: "teamId is required" }, { status: 400 });
       }
       const rows = await db.prepare(
@@ -762,7 +762,7 @@ export async function handleSeasonsRpc(
       return Response.json({ result: rows.results.map((row) => row.season_id) });
     }
     case "seasons.getRegisteredTeamIds": {
-      if (typeof request.seasonId !== "string" || !request.seasonId) {
+      if (!isId(request.seasonId)) {
         return Response.json({ error: "seasonId is required" }, { status: 400 });
       }
       const rows = await db.prepare("SELECT team_id FROM season_teams WHERE season_id = ?")
@@ -770,10 +770,7 @@ export async function handleSeasonsRpc(
       return Response.json({ result: rows.results.map((row) => row.team_id) });
     }
     case "seasons.getRosterUserIds": {
-      if (
-        typeof request.seasonId !== "string" || !request.seasonId ||
-        typeof request.teamId !== "string" || !request.teamId
-      ) {
+      if (!isId(request.seasonId) || !isId(request.teamId)) {
         return Response.json({ error: "seasonId and teamId are required" }, { status: 400 });
       }
       const rows = await db.prepare("SELECT user_id FROM season_team_members WHERE season_id = ? AND team_id = ?")

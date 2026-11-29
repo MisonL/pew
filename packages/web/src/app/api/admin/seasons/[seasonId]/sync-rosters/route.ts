@@ -13,6 +13,7 @@ import { resolveAdmin } from "@/lib/admin";
 import { getDbRead, getDbWrite } from "@/lib/db";
 import { deriveSeasonStatus } from "@/lib/seasons";
 import { syncAllRostersForSeason } from "@/lib/season-roster";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 export async function POST(
   request: Request,
@@ -57,7 +58,7 @@ export async function POST(
     return NextResponse.json({ synced_teams: syncedTeams });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Season tables not yet migrated" },
         { status: 503 }

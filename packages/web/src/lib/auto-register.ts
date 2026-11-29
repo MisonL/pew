@@ -99,8 +99,8 @@ export async function autoRegisterTeamsForSeason(
           // has UNIQUE(season_id, user_id), so an orphan seat also blocks the
           // user's later registration on another team. INSERT (not
           // OR IGNORE) is kept deliberately: a real conflict against another
-          // team's seat must still surface as a failed batch → skipped team,
-          // not a silently partial roster.
+          // team's seat must still surface as a failed batch → counted as
+          // failed (not skipped), never a silently partial roster.
           sql: `INSERT INTO season_team_members (id, season_id, team_id, user_id)
                 SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM season_teams WHERE id = ?)
                   AND EXISTS (SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?)`,

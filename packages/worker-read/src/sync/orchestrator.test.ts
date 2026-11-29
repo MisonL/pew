@@ -582,6 +582,28 @@ describe("syncDynamicPricing", () => {
     expect(JSON.parse(kv.store.get(KEY_DYNAMIC)!)).toEqual(stored);
   });
 
+  it("reports never-synced when neither the stored layer nor the meta can be read", async () => {
+    // The skip path fell back to `lastSyncedAt: now` when the meta read also
+    // failed — the same "claims a sync that never happened" shape the
+    // unreadable-meta path already reports as the zero instant.
+    const failingKv = {
+      ...kv,
+      get: vi.fn(async (key: string, type?: string) => {
+        if (key === KEY_DYNAMIC || key === KEY_DYNAMIC_META) throw new Error("kv read 503");
+        return (kv.get as unknown as (k: string, t?: string) => Promise<unknown>)(key, type);
+      }),
+      store: kv.store,
+    } as unknown as typeof kv;
+    const fetchImpl = mockFetch({
+      [OPENROUTER_URL]: { status: 500 },
+      [MODELS_DEV_URL]: { status: 200, body: MODELS_DEV_OK },
+    });
+    const r = await syncDynamicPricing({ db, kv: failingKv, fetchImpl }, NOW);
+    expect(r.ok).toBe(false);
+    expect(r.skippedReason).toMatch(/stored pricing layer/i);
+    expect(r.meta.lastSyncedAt).toBe("1970-01-01T00:00:00.000Z");
+  });
+
   it("restores the published alternate-route price over a stale cache fallback", async () => {
     await kv.put(KEY_DYNAMIC, JSON.stringify([
       { model: "openai/only-via-route", provider: "openai", displayName: null,

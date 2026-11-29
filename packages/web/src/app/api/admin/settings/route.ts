@@ -10,6 +10,7 @@ import { resolveAdmin } from "@/lib/admin";
 import { readJsonBody } from "@/lib/request-json";
 import { getDbRead, getDbWrite } from "@/lib/db";
 import { privateJson } from "@/lib/private-json";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 // ---------------------------------------------------------------------------
 // GET — list all settings
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
     return privateJson({ settings: results });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json({ settings: [] });
     }
     console.error("Failed to load settings:", err);
@@ -100,7 +101,7 @@ export async function PUT(request: Request) {
     return privateJson({ key, value });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Settings not available — database migration pending" },
         { status: 503 },

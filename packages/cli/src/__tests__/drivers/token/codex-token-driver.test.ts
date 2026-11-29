@@ -310,6 +310,42 @@ describe("codexTokenDriver", () => {
       expect(cursor).toHaveProperty("scopeId");
     });
 
+    it("reads the session_meta header past a literal null line", async () => {
+      // The header scan read `obj.type` right after JSON.parse; a null line
+      // threw into the broad catch, which read as a read failure and stopped
+      // the scan, so the session identity fell back to the filename and the
+      // usage scope no longer matched its continuation rollouts.
+      const dayDir = join(tempDir, "2026", "03", "08");
+      await mkdir(dayDir, { recursive: true });
+      const goalId = "019f9edc-bc7f-7ef1-8d32-35f66809b013";
+      const filePath = join(
+        dayDir,
+        "rollout-2026-03-08T10-00-00-019fbeda-8b7d-7b13-9eb3-87cecc4607e9.jsonl",
+      );
+      await writeFile(
+        filePath,
+        `null\n${codexGoalSessionMeta({ id: goalId })}\n${codexTokenLine()}\n`,
+      );
+
+      const nullCtx: SyncContext = {};
+      const files = await codexTokenDriver.discover(
+        { codexSessionsDir: tempDir },
+        nullCtx,
+      );
+      codexTokenDriver.preload?.({}, nullCtx);
+      expect(files).toHaveLength(1);
+      const result = await codexTokenDriver.parse(
+        files[0],
+        { kind: "codex" as const, startOffset: 0, lastTotals: null, lastModel: null },
+        nullCtx,
+      );
+      const cursor = codexTokenDriver.buildCursor(
+        { inode: 1, mtimeMs: Date.now(), size: 1 },
+        result,
+      );
+      expect(cursor.scopeId).toBe(goalId);
+    });
+
     it("counts a shared Goal counter once across continuation rollout files", async () => {
       const dayDir = join(tempDir, "2026", "03", "07");
       await mkdir(dayDir, { recursive: true });

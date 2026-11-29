@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 import { resolveUser } from "@/lib/auth-helpers";
 import { unauthorizedResponse } from "@/lib/api-responses";
 import { getDbRead, getDbWrite } from "@/lib/db";
+import { isMissingTableMessage } from "@/lib/missing-table";
 
 export async function DELETE(
   request: Request,
@@ -49,7 +50,7 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("no such table")) {
+    if (isMissingTableMessage(msg)) {
       return NextResponse.json(
         { error: "Organization tables not yet migrated" },
         { status: 503 }

@@ -87,6 +87,18 @@ describe("grok missing timestamps", () => {
     expect(result.deltas).toHaveLength(1);
     expect(result.skippedNoTimestamp).toBe(1);
     });
+
+  it("skips a line that is literally null and still reads later events", async () => {
+    // JSON.parse("null") succeeds and returns null; the property read that
+    // follows threw outside the per-line catch, so every later line of the
+    // file stayed unparsed and the cursor never advanced past it.
+    const dir = await mkdtemp(join(tmpdir(), "pew-grok-null-"));
+    const file = join(dir, "unified.jsonl");
+    const good = JSON.stringify({msg:"shell.turn.inference_done",ts:"2026-01-01T00:00:00Z",sid:"s",ctx:{prompt_tokens:10,completion_tokens:5}});
+    await writeFile(file, "null\n" + good + "\n");
+    const result = await parseGrokLogFile({ filePath: file, startOffset: 0 });
+    expect(result.deltas).toHaveLength(1);
+  });
 });
 
 describe("normalizeGrokUsage", () => {
@@ -384,6 +396,20 @@ describe("pickModelFromTimeline / resolveGrokModel", () => {
     expect(pickModelFromTimeline(timeline, "2026-11-20T08:30:00Z")).toBe("grok-5");
     expect(pickModelFromTimeline(timeline, "2026-11-20T07:30:00Z")).toBe("grok-4");
     expect(pickModelFromTimeline(timeline, "2026-11-20T06:30:00Z")).toBeNull();
+  });
+
+  it("reads zone-less timestamps as UTC, not in the host timezone", () => {
+    // Date.parse reads "2026-11-20T10:00:00" in the host zone: it is 10:00Z
+    // here but 02:00Z on a UTC+8 host, which flipped this pick. Bucketing
+    // already treats zone-less values as UTC (parseSourceInstant); the
+    // attribution must agree or the model is chosen on one host and not
+    // another.
+    const timeline = [
+      { ts: "2026-11-20T09:00:00Z", modelId: "grok-4" },
+      { ts: "2026-11-20T12:00:00", modelId: "grok-5" },
+    ];
+    expect(pickModelFromTimeline(timeline, "2026-11-20T10:00:00")).toBe("grok-4");
+    expect(pickModelFromTimeline(timeline, "2026-11-20T13:00:00")).toBe("grok-5");
   });
 
   it("resolveGrokModel falls back through primary to grok-unknown", () => {

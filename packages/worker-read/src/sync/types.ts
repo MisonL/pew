@@ -24,8 +24,9 @@ export interface DynamicPricingEntry extends CachePriceDetails {
  * `lastSyncedAt` of a run that published nothing and cannot know the last
  * publication (e.g. an unreadable meta). The zero instant is what every other
  * "never synced" report uses, so the UI shows it as such instead of "now".
+ * Lives in @pew/core so the web client can recognise the sentinel.
  */
-export const NEVER_SYNCED_AT = "1970-01-01T00:00:00.000Z";
+export { NEVER_SYNCED_AT } from "@pew/core";
 
 export interface DynamicPricingMeta {
   lastSyncedAt: string;

@@ -29,8 +29,9 @@
 > **再更正 2026-11-24（`26ffd208`，2026-11-11）**：触发点已整体解耦，上面两句关于
 > pre-push 并联三闸的描述不再成立。pre-commit 只跑索引快照静态门（五包 tsc +
 > Biome `--error-on-warnings` + 三条 AST 门），不再跑 `vitest run --coverage`；
-> pre-push 只跑 G2（数秒）；L1 覆盖率、L2、L3 改由 CI 的 quality/api-e2e/
-> browser-e2e job 强制，本地按需 `bun run verify`。理由与实测（覆盖步骤 131–141s、
+> pre-push 只跑 G2（数秒）；L1 覆盖率、L2、L3 改由 CI 强制（`nocoo/base-ci`
+> v2026.12 起 L2/L3 折叠进可复用的 `quality.yml`，没有独立的 api-e2e/browser-e2e
+> job），本地按需 `bun run verify`。理由与实测（覆盖步骤 131–141s、
 > 解耦前 pre-push 并联实测 10+ 分钟，而两条套件各自都出过「跑过自己的汇总还不退出」）
 > 见该提交与根 `AGENTS.md`。
 
