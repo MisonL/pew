@@ -175,7 +175,9 @@ a file carries more than one).
   subagent sample was available to verify against.
 - **No cost from logs** (see `credit` above); pricing uses model-id matching
   plus the `workbuddy` source fallback in the web pricing table.
-- **No notifier hook** — like Grok and ZCode, WorkBuddy syncs on `pew sync`.
+- **Notifier hook** — `notify.ts` passes `workbuddyDirs` to both the token and
+  session syncs (like Grok), so `pew init` can wire the same post-session
+  auto-sync as other supported tools; `pew sync` works without it.
 - **No usage-evidence records** — the per-request objects are complete, and
   the evidence ledger is currently gated to `pi`/`hermes`.
 - **Dedup needs a `messageId`.** Cross-file/cross-sync dedup keys on
@@ -262,8 +264,8 @@ a file carries more than one).
   duplicates), `codex-shared-state.test.ts` (`seenWorkbuddyMessageIds` rollback),
   `cli.test.ts`/`cli-entry.test.ts`/`session-sync.test.ts` (source lists),
   `accounting-queue.test.ts` (a workbuddy-sourced record is accepted).
-- Core: `constants.test.ts` (10 active sources, sorted; 16 with retired
-  identities in `VALID_SOURCES`), `types.test.ts`,
+- Core: `constants.test.ts` ("contain every source": 10 active sources; 16 with
+  retired identities in `VALID_SOURCES`), `types.test.ts`,
   `validation.test.ts` (both `validateIngestRecord` and
   `validateSessionIngestRecord` accept all 16 sources, workbuddy included).
 - Web: `palette.test.ts`, `source-label.test.ts`, `source-filter-parity.test.ts`
