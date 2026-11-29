@@ -36,7 +36,7 @@ import {
   writeMetaOrThrow,
   type LastFetchSource,
 } from "./kv-store";
-import type { DynamicPricingEntry, DynamicPricingMeta } from "./types";
+import { NEVER_SYNCED_AT, type DynamicPricingEntry, type DynamicPricingMeta } from "./types";
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/models";
 export const MODELS_DEV_URL = "https://models.dev/api.json";
@@ -285,6 +285,10 @@ export async function syncDynamicPricing(
   // that narrows the window to the gap between the read and the put rather
   // than eliminating it; it is a strict improvement and cheap.
   const publishedResult = await readMetaResult(deps.kv);
+  // The skip paths below must not claim this run synced: echoing `now` made
+  // the admin UI show "just synced" for a run that published nothing. An
+  // unreadable meta also has no known last publication, so such a run reports
+  // the zero instant (what "never published" reports everywhere else).
   if (publishedResult.status === "error") {
     // The guard exists to stop an older run from replacing a newer catalogue;
     // an unreadable meta cannot prove there is no newer publication, so this
@@ -296,7 +300,7 @@ export async function syncDynamicPricing(
       ok: false,
       entriesWritten: 0,
       meta: {
-        lastSyncedAt: now, modelCount: 0, baselineCount: (baseline as DynamicPricingEntry[]).length,
+        lastSyncedAt: NEVER_SYNCED_AT, modelCount: 0, baselineCount: (baseline as DynamicPricingEntry[]).length,
         openRouterCount: 0, modelsDevCount: 0,
         lastErrors: [...errors.map((e) => ({ ...e, at: now })), { source: "kv" as const, at: now, message }],
       },
@@ -309,6 +313,7 @@ export async function syncDynamicPricing(
   if (published?.lastSyncedAt && Date.parse(published.lastSyncedAt) > Date.parse(now)) {
     const skippedReason = `a newer sync (${published.lastSyncedAt}) is already published; this run's result was discarded`;
     const warnings = [`pricing: ${skippedReason}`];
+    // `published` is the run that did sync; echoing its meta is accurate.
     return { ok: errors.length === 0, entriesWritten: 0, meta: { ...published }, warnings, errors, skippedReason };
   }
 
