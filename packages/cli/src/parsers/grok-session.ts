@@ -136,7 +136,12 @@ export async function parseGrokSession(
       : null;
 
   return {
-    sessionKey: sessionId,
+    // Every other source prefixes its session key; a bare id here is the one
+    // key shape that could collide with another source's row on the server
+    // (`session_records` is keyed by user + session_key, and the upsert guard
+    // refuses cross-source overwrites). Rows uploaded before this prefix stay
+    // under the bare key; their sessions continue under the new one.
+    sessionKey: `grok:${sessionId}`,
     source: "grok" as Source,
     kind: "human",
     startedAt,

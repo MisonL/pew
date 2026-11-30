@@ -58,7 +58,7 @@ describe("grokSessionDriver", () => {
   it("parses session snapshot from summary parent dir", async () => {
     const snaps = await grokSessionDriver.parse(summaryPath);
     expect(snaps).toHaveLength(1);
-    expect(snaps[0]!.sessionKey).toBe("sid-1");
+    expect(snaps[0]!.sessionKey).toBe("grok:sid-1");
     expect(snaps[0]!.source).toBe("grok");
     expect(snaps[0]!.totalMessages).toBe(4);
     expect(snaps[0]!.model).toBe("grok-4.5");

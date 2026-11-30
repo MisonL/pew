@@ -59,7 +59,7 @@ describe("parseGrokSession", () => {
 
     const snap = await parseGrokSession(sessionDir);
     expect(snap).not.toBeNull();
-    expect(snap!.sessionKey).toBe("sid-1");
+    expect(snap!.sessionKey).toBe("grok:sid-1");
     expect(snap!.source).toBe("grok");
     expect(snap!.kind).toBe("human");
     // Canonical UTC on the way out: Grok writes microseconds, the ingest
@@ -142,7 +142,7 @@ describe("parseGrokSession", () => {
     );
 
     expect(await parseGrokSession(sessionDir)).toMatchObject({
-      sessionKey: "legacy-session",
+      sessionKey: "grok:legacy-session",
       source: "grok",
       lastMessageAt: "2026-07-10T00:10:00.000Z",
       projectRef: hashProjectRef("/tmp/legacy-project"),

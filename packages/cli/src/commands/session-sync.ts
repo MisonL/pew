@@ -131,11 +131,9 @@ export interface SessionSyncResult {
 
 /** Convert camelCase SessionSnapshot to snake_case SessionQueueRecord.
  *
- * Defense-in-depth: validates that project_ref is either null or a
- * hex hash string. If a parser accidentally passes a non-hash value,
- * it gets hashed here as a safety net before any data leaves the device.
- *
- * (Implementation moved to session-sync-helpers.ts.)
+ * Defense-in-depth: `toQueueRecord` (session-sync-helpers.ts) refuses a
+ * project_ref that is neither null nor a 16-hex hash — it fails the sync
+ * rather than uploading an unhashed path. It does not re-hash.
  */
 
 // ---------------------------------------------------------------------------

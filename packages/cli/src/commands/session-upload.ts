@@ -95,15 +95,39 @@ async function sessionUploadLocked(
     endpoint: "/api/ingest/sessions",
     entityName: "session records",
     preprocess: deduplicateSessionRecords,
+    recordKey: (record) => record.session_key,
     rejectRecord: sessionRecordRejection,
     trackUploadTarget: true,
+    // The worker answers 200 even when its upsert guard refused a key that a
+    // different source already owns (session_records is keyed by user +
+    // session_key). Counting that as applied would advance the cursor and let
+    // compaction drop the snapshot — the update would be lost for good. The
+    // receipt names refused keys so they stay pending, like the token
+    // endpoint's dropped_devices. Sessions carry no device id, so revocation
+    // semantics do not apply here.
+    validateResponse: (body, batch) => {
+      const value = body as { ingested?: unknown; refused_session_keys?: unknown } | null;
+      if (typeof value?.ingested !== "number") return "Server did not acknowledge the session records";
+      if (!Array.isArray(value.refused_session_keys) || value.refused_session_keys.length === 0) return null;
+      const refused = new Set(
+        value.refused_session_keys.filter((key): key is string => typeof key === "string"),
+      );
+      const keys = batch.filter((record) => refused.has(record.session_key)).map((record) => record.session_key);
+      if (keys.length !== refused.size) return "Server refused session keys this batch did not carry";
+      return {
+        keys,
+        reason: "a session key in this batch is already owned by a different source on the server",
+      };
+    },
   });
 
   const result = await engine.execute(opts);
   // The ledger is append-only; without post-drain compaction it grows
   // without bound (docs/23-session-queue-growth.md). Retired-source rows
   // stay in Pew's own queue on purpose — their collectors no longer replay
-  // them, so `pew reset` rebuilds the backlog from these rows alone.
-  if (result.success) await queue.compact((record) => isRetiredSource(record.source));
+  // them, so `pew reset` rebuilds the backlog from these rows alone. A drain
+  // that left refused keys pending must not compact: the cursor is past them,
+  // and their snapshots exist nowhere else.
+  if (result.success && !result.refused) await queue.compact((record) => isRetiredSource(record.source));
   return result;
 }
