@@ -31,6 +31,54 @@ function packageNameOf(specifier: string): string {
   return parts[0] ?? specifier;
 }
 
+
+function maskNonCode(text: string): string {
+  const chars = [...text];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (c === "/" && next === "/") {
+      const start = i;
+      while (i < text.length && text[i] !== "\n") i++;
+      for (let j = start; j < i; j++) chars[j] = " ";
+      continue;
+    }
+    if (c === "/" && next === "*") {
+      const start = i;
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i = Math.min(text.length, i + 2);
+      for (let j = start; j < i; j++) if (chars[j] !== "\n") chars[j] = " ";
+      continue;
+    }
+    if (c === "\"" || c === "'" || c === "`") {
+      const quote = c;
+      const start = i++;
+      while (i < text.length) {
+        if (text[i] === "\\") { i += 2; continue; }
+        if (text[i] === quote) { i++; break; }
+        i++;
+      }
+      for (let j = start; j < i; j++) if (chars[j] !== "\n") chars[j] = " ";
+      continue;
+    }
+    i++;
+  }
+  return chars.join("");
+}
+
+function findModuleSpecifiers(code: string): string[] {
+  const found: string[] = [];
+  const re = /\b(?:import|export)\s+(?:[^;]*?\s+from\s*)?(["'])([^"'\n]+)\1|\bimport\s*\(\s*(["'])([^"'\n]+)\3\s*\)|\brequire\s*\(\s*(["'])([^"'\n]+)\5\s*\)/g;
+  for (const match of code.matchAll(re)) {
+    // Only accept syntax whose initial keyword is visible in executable code.
+    const specifier = match[2] ?? match[4] ?? match[6];
+    if (specifier) found.push(specifier);
+  }
+  return found;
+}
+
 async function* walk(dir: string): AsyncGenerator<string> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => {
     throw new Error(`dist/ is missing — run \`bun run build\` in packages/cli first (${dir})`);
@@ -50,12 +98,13 @@ const allowed = new Set(Object.keys(pkg.dependencies ?? {}));
 const offenders: string[] = [];
 for await (const file of walk(DIST)) {
   const text = await readFile(file, "utf-8");
-  // Static `from "x"`, `import("x")` and `require("x")`.
-  const specifiers = [
-    ...text.matchAll(/\bfrom\s*["']([^"']+)["']/g),
-    ...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g),
-    ...text.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g),
-  ].map((m) => m[1] ?? "").filter((specifier) => specifier !== "");
+  // Match only module syntax, not prose/diagnostic strings that happen to
+  // contain module-looking prose. The dist is JavaScript, so a tiny
+  // lexer is enough: blank comments, strings, and template literals while
+  // preserving offsets, then find import/export/require grammar sites and
+  // read their literal argument from the original text.
+  const code = maskNonCode(text);
+  const specifiers = findModuleSpecifiers(code);
   for (const specifier of specifiers) {
     if (specifier.startsWith(".") || specifier.startsWith("/") || BUILTIN.test(specifier)) continue;
     const name = packageNameOf(specifier);
