@@ -321,6 +321,42 @@ export async function syncDynamicPricing(
     return { ok: errors.length === 0, entriesWritten: 0, meta: { ...published }, warnings, errors, skippedReason };
   }
 
+  // The guard above reads the meta BEFORE the upstream fetches and merge, so
+  // its window spans the whole slow part of the run: a run that read the old
+  // meta can sit for seconds and then overwrite a publication that landed in
+  // between. Re-read immediately before the writes to narrow that window to
+  // the gap between this read and the put (still not atomic — KV has no
+  // compare-and-swap — but the stale-write window shrinks from the fetch
+  // duration to one KV round trip).
+  const recheck = await readMetaResult(deps.kv);
+  if (recheck.status === "error") {
+    const message = "dynamic pricing kv read error key=pricing:dynamic:meta";
+    const skippedReason = "the stored pricing metadata could not be re-read before publishing (KV error); the published catalogue was left untouched";
+    return {
+      ok: false,
+      entriesWritten: 0,
+      meta: {
+        lastSyncedAt: NEVER_SYNCED_AT, modelCount: 0, baselineCount: (baseline as DynamicPricingEntry[]).length,
+        openRouterCount: 0, modelsDevCount: 0,
+        lastErrors: [...errors.map((e) => ({ ...e, at: now })), { source: "kv" as const, at: now, message }],
+      },
+      warnings: [`pricing: ${skippedReason}`],
+      errors: [...errors, { source: "kv", message }],
+      skippedReason,
+    };
+  }
+  if (recheck.value?.lastSyncedAt && Date.parse(recheck.value.lastSyncedAt) > Date.parse(now)) {
+    const skippedReason = `a newer sync (${recheck.value.lastSyncedAt}) is already published; this run's result was discarded`;
+    return {
+      ok: errors.length === 0,
+      entriesWritten: 0,
+      meta: { ...recheck.value },
+      warnings: [`pricing: ${skippedReason}`],
+      errors,
+      skippedReason,
+    };
+  }
+
   // Publish the fetched documents now that this run is allowed to publish.
   // Writing them inside resolveSource put an older run's document into the
   // cache even when the run itself was discarded, and a later upstream failure
@@ -357,7 +393,11 @@ export async function syncDynamicPricing(
     // while the entry write failed served a meta claiming a catalogue the KV
     // does not hold, and the newer-run guard then discarded the next good run
     // for being older than that phantom publication.
-    meta = (await readMeta(deps.kv)) ?? buildMeta();
+    //
+    // With no prior meta to echo (first run ever, or meta lost), the returned
+    // meta must not claim a publication either — this run wrote nothing, so it
+    // reports the same zero instant the skip paths use.
+    meta = (await readMeta(deps.kv)) ?? { ...buildMeta(), lastSyncedAt: NEVER_SYNCED_AT };
   } else {
     // Re-build meta now that errors may include the entries-write failure.
     meta = buildMeta();

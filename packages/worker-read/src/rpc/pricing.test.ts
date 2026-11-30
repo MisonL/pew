@@ -19,6 +19,7 @@ import {
 import type { DynamicPricingEntry, DynamicPricingMeta } from "../sync/types";
 import type { D1Database } from "@cloudflare/workers-types";
 import { memoryKv } from "../__test-helpers__/memory-kv";
+import { NEVER_SYNCED_AT } from "../sync/types";
 
 // ---------------------------------------------------------------------------
 // Mock D1Database
@@ -144,7 +145,7 @@ describe("pricing RPC handlers", () => {
       const req: GetDynamicPricingMetaRequest = { method: "pricing.getDynamicPricingMeta" };
       const res = await handlePricingRpc(req, db, kv);
       const body = (await res.json()) as { result: DynamicPricingMeta };
-      expect(body.result.lastSyncedAt).toBe("1970-01-01T00:00:00.000Z");
+      expect(body.result.lastSyncedAt).toBe(NEVER_SYNCED_AT);
       expect(body.result.baselineCount).toBe((baseline as DynamicPricingEntry[]).length);
       expect(body.result.modelCount).toBe((baseline as DynamicPricingEntry[]).length);
       expect(body.result.lastErrors?.[0]?.source).toBe("kv");

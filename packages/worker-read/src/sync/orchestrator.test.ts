@@ -333,6 +333,45 @@ describe("syncDynamicPricing", () => {
     expect(r.meta.lastSyncedAt).toBe("1970-01-01T00:00:00.000Z");
   });
 
+  it("discards a run that read the stale meta before a newer run published", async () => {
+    // Codex's round-64 probe: the first meta read sees nothing; a concurrent
+    // run publishes (prices 3) while this run is still fetching; the write
+    // then used to sail through because the guard only looked at the first
+    // read. The pre-write re-read must catch it.
+    const fetchImpl = mockFetch({
+      [OPENROUTER_URL]: { status: 200, body: { data: [{ ...OPENROUTER_OK.data[0],
+        pricing: { prompt: "0.000001", completion: "0.000002" } }] } },
+      [MODELS_DEV_URL]: { status: 200, body: MODELS_DEV_OK },
+    });
+    const realGet = kv.get.getMockImplementation() as (key: string, type?: string) => Promise<unknown>;
+    let metaReads = 0;
+    kv.get.mockImplementation(async (key: string, type?: string) => {
+      if (key === KEY_DYNAMIC_META) {
+        metaReads += 1;
+        if (metaReads === 2) {
+          // The concurrent newer run lands between the guard read and the
+          // pre-write re-read.
+          kv.store.set(KEY_DYNAMIC_META, JSON.stringify({
+            lastSyncedAt: "2026-04-30T00:05:00.000Z", modelCount: 1, baselineCount: 0,
+            openRouterCount: 1, modelsDevCount: 0, lastErrors: null,
+          }));
+          kv.store.set(KEY_DYNAMIC, JSON.stringify([
+            { model: "anthropic/claude-sonnet-4-20250514", provider: "anthropic", displayName: null,
+              inputPerMillion: 3, outputPerMillion: 15, cachedPerMillion: null, contextWindow: 200000,
+              origin: "openrouter", updatedAt: "2026-04-30T00:05:00.000Z", aliases: [] },
+          ]));
+        }
+      }
+      return realGet(key, type);
+    });
+    const r = await syncDynamicPricing({ db, kv, fetchImpl }, NOW);
+    const stored = JSON.parse(kv.store.get(KEY_DYNAMIC)!) as DynamicPricingEntry[];
+    const entry = stored.find((e) => e.model === "anthropic/claude-sonnet-4-20250514");
+    expect(entry?.inputPerMillion).toBe(3);
+    expect(r.entriesWritten).toBe(0);
+    expect(r.skippedReason).toMatch(/newer/i);
+  });
+
   it("echoes the published meta when a newer run already synced", async () => {
     const published = {
       lastSyncedAt: "2026-04-30T00:05:00.000Z", modelCount: 1, baselineCount: 0,
@@ -655,5 +694,28 @@ describe("syncDynamicPricing", () => {
     expect(r.ok).toBe(false);
     expect(r.entriesWritten).toBe(0);
     expect(r.meta.lastSyncedAt).toBe(previousMeta.lastSyncedAt);
+  });
+
+  it("reports never-synced when the entry write failed and no prior meta exists", async () => {
+    // First-ever run whose entries write fails: with no prior meta to echo,
+    // buildMeta() carries lastSyncedAt = now and the returned meta claimed a
+    // publication this run did not make.
+    const failingKv = {
+      ...kv,
+      get: kv.get,
+      put: vi.fn(async (key: string) => {
+        if (key === KEY_DYNAMIC) throw new Error("kv dynamic write failed");
+        kv.store.set(key, "");
+      }),
+      store: kv.store,
+    } as unknown as typeof kv;
+    const fetchImpl = mockFetch({
+      [OPENROUTER_URL]: { status:200, body: OPENROUTER_OK },
+      [MODELS_DEV_URL]: { status:200, body: MODELS_DEV_OK },
+    });
+    const r = await syncDynamicPricing({ db, kv: failingKv, fetchImpl }, NOW);
+    expect(r.ok).toBe(false);
+    expect(r.entriesWritten).toBe(0);
+    expect(r.meta.lastSyncedAt).toBe("1970-01-01T00:00:00.000Z");
   });
 });

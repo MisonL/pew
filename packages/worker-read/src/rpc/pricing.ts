@@ -7,6 +7,7 @@
 import type { D1Database, KVNamespace } from "@cloudflare/workers-types";
 import baseline from "../data/model-prices.json";
 import { readDynamic, readMetaResult } from "../sync/kv-store";
+import { NEVER_SYNCED_AT } from "../sync/types";
 import { syncDynamicPricing, type SyncOutcome } from "../sync/orchestrator";
 import type { DynamicPricingEntry, DynamicPricingMeta } from "../sync/types";
 
@@ -57,7 +58,7 @@ async function handleGetDynamicPricingMeta(kv: KVNamespace): Promise<Response> {
   // unreadable right now, which the old collapsed-null path reported with the
   // same cold-start text — an admin saw the benign message during an outage.
   const synthesized: DynamicPricingMeta = {
-    lastSyncedAt: "1970-01-01T00:00:00.000Z",
+    lastSyncedAt: NEVER_SYNCED_AT,
     modelCount: BASELINE_ENTRIES.length,
     baselineCount: BASELINE_ENTRIES.length,
     openRouterCount: 0,
