@@ -760,6 +760,20 @@ describe("Users RPC handlers", () => {
       expect(sql).not.toMatch(/JOIN\s+team_members/);
     });
 
+    it("only counts a season that has already begun", async () => {
+      // A REGISTERED season's frozen roster can still change until the start
+      // date; a user could register, read every co-member's private profile,
+      // and withdraw. Only a begun season (start <= now < end + 1 minute,
+      // the leaderboard window) makes the relationship real.
+      db.bind.mockReturnValue({ first: vi.fn().mockResolvedValue(null) });
+      await handleUsersRpc({ method: "users.checkSharedSeason", userId1: "a", userId2: "b" }, db);
+
+      const sql = (db.prepare as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+      expect(sql).toMatch(/JOIN\s+seasons\s+s\s+ON\s+s\.id\s*=\s*stm1\.season_id/);
+      expect(sql).toContain("datetime(s.start_date) <= datetime('now')");
+      expect(sql).toContain("datetime(s.end_date, '+1 minute') > datetime('now')");
+    });
+
     it("should return 400 when userId1 missing", async () => {
       const req = {
         method: "users.checkSharedSeason",
