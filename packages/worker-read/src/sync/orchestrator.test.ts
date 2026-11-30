@@ -14,7 +14,7 @@ import {
   KEY_LAST_FETCH_OPENROUTER,
   KEY_LAST_FETCH_MODELS_DEV,
 } from "./kv-store";
-import type { DynamicPricingEntry } from "./types";
+import { NEVER_SYNCED_AT, type DynamicPricingEntry } from "./types";
 
 const NOW = "2026-04-30T00:00:00.000Z";
 
@@ -370,6 +370,34 @@ describe("syncDynamicPricing", () => {
     expect(entry?.inputPerMillion).toBe(3);
     expect(r.entriesWritten).toBe(0);
     expect(r.skippedReason).toMatch(/newer/i);
+  });
+
+  it("leaves the catalogue untouched when the pre-write meta re-read fails", async () => {
+    // The guard read succeeds; the re-read immediately before publishing hits
+    // a KV error. Publishing anyway would mean writing past a guard we could
+    // not evaluate, so the run must skip and say why.
+    const fetchImpl = mockFetch({
+      [OPENROUTER_URL]: { status: 200, body: { data: [{ ...OPENROUTER_OK.data[0],
+        pricing: { prompt: "0.000001", completion: "0.000002" } }] } },
+      [MODELS_DEV_URL]: { status: 200, body: MODELS_DEV_OK },
+    });
+    const realGet = kv.get.getMockImplementation() as (key: string, type?: string) => Promise<unknown>;
+    let metaReads = 0;
+    kv.get.mockImplementation(async (key: string, type?: string) => {
+      if (key === KEY_DYNAMIC_META) {
+        metaReads += 1;
+        if (metaReads === 2) throw new Error("KV unavailable");
+      }
+      return realGet(key, type);
+    });
+
+    const r = await syncDynamicPricing({ db, kv, fetchImpl }, NOW);
+
+    expect(r.ok).toBe(false);
+    expect(r.entriesWritten).toBe(0);
+    expect(r.skippedReason).toMatch(/re-read/i);
+    expect(r.meta.lastSyncedAt).toBe(NEVER_SYNCED_AT);
+    expect(kv.store.get(KEY_DYNAMIC)).toBeUndefined();
   });
 
   it("echoes the published meta when a newer run already synced", async () => {

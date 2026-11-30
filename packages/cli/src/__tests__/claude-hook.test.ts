@@ -461,3 +461,38 @@ describe("Claude hook installer", () => {
     expect(saved.hooks.SessionEnd).toHaveLength(1);
   });
 });
+
+describe("Windows hook commands", () => {
+  let dir: string;
+  let settingsPath: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "pew-claude-hook-win-"));
+    settingsPath = join(dir, "settings.json");
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("writes a cmd.exe-quoted command for win32", async () => {
+    const notifyPath = "C:\\Users\\Jane Doe\\.config\\pew\\bin\\notify.cjs";
+    const result = await installClaudeHook({ settingsPath, notifyPath, platform: "win32" });
+    expect(result.changed).toBe(true);
+    const saved = JSON.parse(await readFile(settingsPath, "utf8"));
+    const command = saved.hooks.SessionEnd[0].hooks[0].command as string;
+    expect(command).toContain(`"${notifyPath}"`);
+    expect(command).not.toContain("/usr/bin/env");
+    expect(await getClaudeHookStatus({ settingsPath, notifyPath, platform: "win32" })).toBe("installed");
+    expect(await uninstallClaudeHook({ settingsPath, notifyPath, platform: "win32" })).toMatchObject({ action: "uninstall" });
+  });
+
+  it("refuses a notify path cmd.exe cannot carry safely", async () => {
+    const notifyPath = "C:\\100%\\notify.cjs";
+    const result = await installClaudeHook({ settingsPath, notifyPath, platform: "win32" });
+    expect(result.action).toBe("skip");
+    expect(result.detail).toContain("unsupported");
+    // Nothing was written to the settings file.
+    expect(await readFile(settingsPath, "utf8").catch(() => null)).toBeNull();
+  });
+});

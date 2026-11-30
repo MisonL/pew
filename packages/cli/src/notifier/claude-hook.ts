@@ -13,6 +13,8 @@ export interface ClaudeHookOptions {
   settingsPath: string;
   notifyPath: string;
   fs?: ClaudeHookFs;
+  /** Test seam: the platform whose hook shell the command must suit. */
+  platform?: NodeJS.Platform;
 }
 
 const EVENT_NAME = "SessionEnd";
@@ -22,7 +24,7 @@ export async function installClaudeHook(
   opts: ClaudeHookOptions,
 ): Promise<NotifierOperationResult> {
   const fs = opts.fs ?? { readFile, writeFile, mkdir };
-  const command = buildClaudeHookCommand(opts.notifyPath);
+  const command = buildClaudeHookCommand(opts.notifyPath, opts.platform);
   if (command === null) {
     return {
       source: SOURCE,
@@ -32,7 +34,7 @@ export async function installClaudeHook(
         "unsupported: the notify path cannot be spelled safely in a Windows hook command (it contains a quote or %)",
     };
   }
-  const accepted = acceptedCommands(opts.notifyPath);
+  const accepted = acceptedCommands(opts.notifyPath, opts.platform);
   const loaded = await loadSettings(opts.settingsPath, fs);
   if (loaded.status === "invalid") {
     return {
@@ -123,7 +125,7 @@ export async function uninstallClaudeHook(
   opts: ClaudeHookOptions,
 ): Promise<NotifierOperationResult> {
   const fs = opts.fs ?? { readFile, writeFile, mkdir };
-  const accepted = acceptedCommands(opts.notifyPath);
+  const accepted = acceptedCommands(opts.notifyPath, opts.platform);
   const loaded = await loadSettings(opts.settingsPath, fs);
 
   if (loaded.status === "missing") {
@@ -209,15 +211,15 @@ export async function getClaudeHookStatus(opts: ClaudeHookOptions): Promise<Noti
   const hooks = isPlainObject(loaded.settings.hooks) ? loaded.settings.hooks : {};
   return hasCommand(
     toEntryArray(hooks[EVENT_NAME]),
-    acceptedCommands(opts.notifyPath),
+    acceptedCommands(opts.notifyPath, opts.platform),
   )
     ? "installed"
     : "not-installed";
 }
 
 /** Both spellings an entry may legitimately carry; see legacyClaudeHookCommand. */
-function acceptedCommands(notifyPath: string): string[] {
-  const current = buildClaudeHookCommand(notifyPath);
+function acceptedCommands(notifyPath: string, platform?: NodeJS.Platform): string[] {
+  const current = buildClaudeHookCommand(notifyPath, platform);
   return current === null ? [legacyClaudeHookCommand(notifyPath)] : [current, legacyClaudeHookCommand(notifyPath)];
 }
 
@@ -228,9 +230,9 @@ function acceptedCommands(notifyPath: string): string[] {
  * the runtime or script path has no safe spelling for this platform's hook
  * shell (see hookCommandArg).
  */
-function buildClaudeHookCommand(notifyPath: string): string | null {
-  const runtime = hookCommandArg(process.execPath);
-  const script = hookCommandArg(notifyPath);
+function buildClaudeHookCommand(notifyPath: string, platform: NodeJS.Platform = process.platform): string | null {
+  const runtime = hookCommandArg(process.execPath, platform);
+  const script = hookCommandArg(notifyPath, platform);
   if (runtime === null || script === null) return null;
   return `${runtime} ${script} --source=${SOURCE}`;
 }
