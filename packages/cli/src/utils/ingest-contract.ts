@@ -25,9 +25,11 @@ const VALID_SOURCES = new Set([
 
 const SESSION_KINDS = new Set(["human", "automated"]);
 
-const MAX_STRING_LENGTH = 1024;
-const MAX_RECORD_TOKENS = 1_000_000_000;
-const MAX_RECORD_MESSAGES = 100_000_000;
+// Exported so parsers that bound their own input (WorkBuddy's) can use the
+// same numbers without importing @pew/core at runtime.
+export const MAX_STRING_LENGTH = 1024;
+export const MAX_RECORD_TOKENS = 1_000_000_000;
+export const MAX_RECORD_MESSAGES = 100_000_000;
 const MAX_SESSION_DURATION_SECONDS = 315_576_000;
 
 const ISO_STRICT_RE =

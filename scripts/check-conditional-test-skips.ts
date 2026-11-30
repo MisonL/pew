@@ -25,9 +25,9 @@
 
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { parseSync } from "oxc-parser";
 
 import { walkSourceFiles } from "./lib/source-walk";
+import { scanSource, type Violation } from "./lib/conditional-test-skips";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 
@@ -36,148 +36,31 @@ const REPO_ROOT = join(import.meta.dir, "..");
 // is that snapshot.
 const ROOTS = [REPO_ROOT];
 
-// The test-defining roots whose conditional modifiers we care about.
-const TEST_ROOTS = new Set(["it", "test", "describe", "suite", "context"]);
-// Modifiers that make a test's execution depend on the environment.
-const CONDITIONAL_MODIFIERS = new Set(["skipIf", "runIf"]);
-
 const ALLOWED_SITES: Record<string, string> = {};
 
-interface Violation {
+interface ReportedViolation extends Violation {
   path: string;
-  line: number;
-  col: number;
-  snippet: string;
-}
-
-interface Loc {
-  line: number;
-  column: number;
-}
-
-interface OxcNode {
-  type: string;
-  start?: number;
-  end?: number;
-  loc?: { start: Loc; end: Loc };
-  name?: string;
-  object?: OxcNode;
-  property?: OxcNode;
-  computed?: boolean;
-  callee?: OxcNode;
-  [key: string]: unknown;
-}
-
-/** True when `node` is a member chain rooted at a test-defining identifier. */
-function isTestRootedChain(node: OxcNode | undefined): boolean {
-  let cur = node;
-  while (cur) {
-    if (
-      cur.type === "ParenthesizedExpression" ||
-      cur.type === "TSNonNullExpression" ||
-      cur.type === "ChainExpression"
-    ) {
-      cur = (cur as { expression?: OxcNode }).expression;
-      continue;
-    }
-    if (cur.type === "Identifier") return TEST_ROOTS.has(cur.name ?? "");
-    if (cur.type === "MemberExpression") {
-      cur = cur.object;
-      continue;
-    }
-    // `it.each([...]).skipIf(...)` — the modifier's object is the `it.each`
-    // call; descend through it so the each-form is not a blind spot.
-    if (cur.type === "CallExpression") {
-      cur = cur.callee;
-      continue;
-    }
-    return false;
-  }
-  return false;
-}
-
-/** Returns the flagged modifier name when `node` is `it.skipIf`-shaped. */
-function conditionalModifier(node: OxcNode | undefined): string | null {
-  if (node?.type !== "MemberExpression" || node.computed) return null;
-  const prop = node.property;
-  if (prop?.type !== "Identifier") return null;
-  const name = prop.name ?? "";
-  if (!CONDITIONAL_MODIFIERS.has(name)) return null;
-  if (!isTestRootedChain(node.object)) return null;
-  return name;
-}
-
-// oxc-parser does not always attach `loc` to every node, so derive the
-// position from the byte offset rather than trusting `node.loc`.
-function posToLine(src: string, pos: number): number {
-  let line = 1;
-  for (let i = 0; i < pos && i < src.length; i++) {
-    if (src.charCodeAt(i) === 10) line++;
-  }
-  return line;
-}
-
-function posToCol(src: string, pos: number): number {
-  let col = 0;
-  for (let i = pos - 1; i >= 0; i--) {
-    if (src.charCodeAt(i) === 10) break;
-    col++;
-  }
-  return col;
-}
-
-function collect(
-  node: OxcNode | null | undefined,
-  path: string,
-  src: string,
-  out: Violation[],
-): void {
-  if (!node || typeof node !== "object") return;
-  if (node.type === "CallExpression") {
-    const modifier = conditionalModifier(node.callee);
-    if (modifier) {
-      const startPos = node.start ?? 0;
-      const line = node.loc?.start.line ?? posToLine(src, startPos);
-      const col = node.loc?.start.column ?? posToCol(src, startPos);
-      const endPos = node.end ?? startPos;
-      const site = `${path}:${line}`;
-      if (!(site in ALLOWED_SITES)) {
-        out.push({
-          path,
-          line,
-          col: col + 1,
-          snippet: (src.slice(startPos, endPos).split("\n")[0] ?? "").trim(),
-        });
-      }
-    }
-  }
-  for (const key in node) {
-    if (key === "loc" || key === "start" || key === "end" || key === "type") continue;
-    const value = (node as Record<string, unknown>)[key];
-    if (Array.isArray(value)) {
-      for (const item of value) collect(item as OxcNode, path, src, out);
-    } else if (value && typeof value === "object" && "type" in (value as object)) {
-      collect(value as OxcNode, path, src, out);
-    }
-  }
 }
 
 async function main(): Promise<void> {
-  const violations: Violation[] = [];
+  const violations: ReportedViolation[] = [];
   let scannedCount = 0;
 
   for await (const full of walkSourceFiles(REPO_ROOT, { match: /\.(tsx|ts|mts|cts)$/ })) {
     scannedCount++;
     const src = readFileSync(full, "utf-8");
     const repoRel = relative(REPO_ROOT, full);
-    const r = parseSync(full, src);
-    if (r.errors.length > 0) {
-      for (const err of r.errors) {
-        console.error(`✗ parse error ${repoRel}: ${err.message}`);
-      }
+    let found: Violation[];
+    try {
+      found = scanSource(full, src);
+    } catch (err) {
+      console.error(`✗ parse error ${repoRel}: ${err instanceof Error ? err.message : String(err)}`);
       process.exit(1);
     }
-    collect(r.program as unknown as OxcNode, repoRel, src, violations);
+    for (const v of found) {
+      if (`${repoRel}:${v.line}` in ALLOWED_SITES) continue;
+      violations.push({ ...v, path: repoRel });
+    }
   }
 
   if (scannedCount === 0) {

@@ -1,0 +1,177 @@
+/**
+ * Detection for conditionally-disabled tests, shared by the CLI gate
+ * (scripts/check-conditional-test-skips.ts) and its unit tests.
+ *
+ * Covers the shapes oxc-parser hands us: `it.skipIf(...)`, the `.each` form,
+ * computed members (`it["skipIf"]`) and aliased imports
+ * (`import { it as t } from "vitest"; t.skipIf(...)`). The gate exists because
+ * biome's noSkippedTests/noFocusedTests pass these clean.
+ */
+import { parseSync } from "oxc-parser";
+
+// The test-defining roots whose conditional modifiers we care about.
+const TEST_ROOTS = new Set(["it", "test", "describe", "suite", "context"]);
+// Modifiers that make a test's execution depend on the environment.
+const CONDITIONAL_MODIFIERS = new Set(["skipIf", "runIf"]);
+
+export interface Violation {
+  line: number;
+  col: number;
+  snippet: string;
+}
+
+interface Loc {
+  line: number;
+  column: number;
+}
+
+interface OxcNode {
+  type: string;
+  start?: number;
+  end?: number;
+  loc?: { start: Loc; end: Loc };
+  name?: string;
+  value?: unknown;
+  object?: OxcNode;
+  property?: OxcNode;
+  computed?: boolean;
+  callee?: OxcNode;
+  source?: { value?: string };
+  specifiers?: OxcNode[];
+  imported?: OxcNode;
+  local?: OxcNode;
+  [key: string]: unknown;
+}
+
+/** Local names bound to a test root by `import { it as t } from ...`. */
+function collectLocalRoots(node: OxcNode | null | undefined, roots: Set<string>): void {
+  if (!node || typeof node !== "object") return;
+  if (node.type === "ImportDeclaration" && Array.isArray(node.specifiers)) {
+    for (const spec of node.specifiers) {
+      if (spec?.type !== "ImportSpecifier") continue;
+      const imported = spec.imported?.name ?? (typeof spec.imported?.value === "string" ? spec.imported.value : undefined);
+      const local = spec.local?.name;
+      if (imported && local && TEST_ROOTS.has(imported)) roots.add(local);
+    }
+  }
+  for (const key in node) {
+    if (key === "loc" || key === "start" || key === "end" || key === "type") continue;
+    const value = (node as Record<string, unknown>)[key];
+    if (Array.isArray(value)) {
+      for (const item of value) collectLocalRoots(item as OxcNode, roots);
+    } else if (value && typeof value === "object" && "type" in (value as object)) {
+      collectLocalRoots(value as OxcNode, roots);
+    }
+  }
+}
+
+/** True when `node` is a member chain rooted at a test-defining identifier. */
+function isTestRootedChain(node: OxcNode | undefined, roots: Set<string>): boolean {
+  let cur = node;
+  while (cur) {
+    if (
+      cur.type === "ParenthesizedExpression" ||
+      cur.type === "TSNonNullExpression" ||
+      cur.type === "ChainExpression"
+    ) {
+      cur = (cur as { expression?: OxcNode }).expression;
+      continue;
+    }
+    if (cur.type === "Identifier") return roots.has(cur.name ?? "");
+    if (cur.type === "MemberExpression") {
+      cur = cur.object;
+      continue;
+    }
+    // `it.each([...]).skipIf(...)` — the modifier's object is the `it.each`
+    // call; descend through it so the each-form is not a blind spot.
+    if (cur.type === "CallExpression") {
+      cur = cur.callee;
+      continue;
+    }
+    return false;
+  }
+  return false;
+}
+
+/** The property name of a member expression, literal or computed-literal. */
+function propertyName(node: OxcNode): string | null {
+  const prop = node.property;
+  if (!prop) return null;
+  if (prop.type === "Identifier") return prop.name ?? null;
+  if (prop.type === "StringLiteral" && typeof prop.value === "string") return prop.value;
+  if (prop.type === "Literal" && typeof prop.value === "string") return prop.value;
+  return null;
+}
+
+/** Returns the flagged modifier name when `node` is `it.skipIf`-shaped. */
+function conditionalModifier(node: OxcNode | undefined, roots: Set<string>): string | null {
+  if (node?.type !== "MemberExpression") return null;
+  const name = propertyName(node);
+  if (name === null || !CONDITIONAL_MODIFIERS.has(name)) return null;
+  if (!isTestRootedChain(node.object, roots)) return null;
+  return name;
+}
+
+// oxc-parser does not always attach `loc` to every node, so derive the
+// position from the byte offset rather than trusting `node.loc`.
+function posToLine(src: string, pos: number): number {
+  let line = 1;
+  for (let i = 0; i < pos && i < src.length; i++) {
+    if (src.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+function posToCol(src: string, pos: number): number {
+  let col = 0;
+  for (let i = pos - 1; i >= 0; i--) {
+    if (src.charCodeAt(i) === 10) break;
+    col++;
+  }
+  return col;
+}
+
+function collect(
+  node: OxcNode | null | undefined,
+  src: string,
+  roots: Set<string>,
+  out: Violation[],
+): void {
+  if (!node || typeof node !== "object") return;
+  if (node.type === "CallExpression") {
+    const modifier = conditionalModifier(node.callee, roots);
+    if (modifier) {
+      const startPos = node.start ?? 0;
+      const line = node.loc?.start.line ?? posToLine(src, startPos);
+      const col = node.loc?.start.column ?? posToCol(src, startPos);
+      const endPos = node.end ?? startPos;
+      out.push({
+        line,
+        col: col + 1,
+        snippet: (src.slice(startPos, endPos).split("\n")[0] ?? "").trim(),
+      });
+    }
+  }
+  for (const key in node) {
+    if (key === "loc" || key === "start" || key === "end" || key === "type") continue;
+    const value = (node as Record<string, unknown>)[key];
+    if (Array.isArray(value)) {
+      for (const item of value) collect(item as OxcNode, src, roots, out);
+    } else if (value && typeof value === "object" && "type" in (value as object)) {
+      collect(value as OxcNode, src, roots, out);
+    }
+  }
+}
+
+/** Scan one file's source; throws when the source does not parse. */
+export function scanSource(filePath: string, src: string): Violation[] {
+  const r = parseSync(filePath, src);
+  if (r.errors.length > 0) {
+    throw new Error(r.errors.map((e) => e.message).join("; "));
+  }
+  const roots = new Set(TEST_ROOTS);
+  collectLocalRoots(r.program as unknown as OxcNode, roots);
+  const out: Violation[] = [];
+  collect(r.program as unknown as OxcNode, src, roots, out);
+  return out.sort((a, b) => a.line - b.line || a.col - b.col);
+}
