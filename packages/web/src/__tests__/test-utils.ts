@@ -32,6 +32,14 @@ import type { resolveUser as ResolveUserFn } from "@/lib/auth-helpers";
 export async function loadMockedAuthHelpers(): Promise<{
   resolveUser: MockedFunction<typeof ResolveUserFn>;
 }> {
+  // The authenticated bulk-read routes (usage, by-device, sessions) are
+  // keyed by user id in the in-memory limiter. Tests reuse ids like "u1"
+  // across many cases, so without a per-call reset the 600/min budget fills
+  // up partway through the suite and later cases see a 429. The limiter is
+  // module state, not per-request state; each mock resolution starts a fresh
+  // budget for the id about to be used.
+  const { inMemoryRateLimiter } = await import("@/lib/rate-limit");
+  inMemoryRateLimiter.reset();
   const mod = (await import("@/lib/auth-helpers")) as unknown as {
     resolveUser: MockedFunction<typeof ResolveUserFn>;
   };

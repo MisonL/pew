@@ -83,6 +83,7 @@ describe("GET /api/organizations/mine error handling", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ organizations: [] });
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
   it("returns 500 for unexpected database failures", async () => {

@@ -72,6 +72,9 @@ describe("GET /api/teams", () => {
         created_at: "2026-01-01T00:00:00Z",
         member_count: 3,
         logo_url: null,
+        // The caller's role travels with the row so the list UI can tell
+        // "delete" from "leave" before the session user id resolves.
+        role: "owner",
       },
     ]);
 
@@ -81,6 +84,7 @@ describe("GET /api/teams", () => {
     expect(res.status).toBe(200);
     expect(body.teams).toHaveLength(1);
     expect(body.teams[0].name).toBe("Team Alpha");
+    expect(body.teams[0].role).toBe("owner");
   });
 
   it("should return empty array when teams table does not exist", async () => {
@@ -92,6 +96,8 @@ describe("GET /api/teams", () => {
 
     expect(res.status).toBe(200);
     expect(body.teams).toEqual([]);
+    // The degraded response is still a private, per-user read.
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
   it("should return 500 on unexpected error", async () => {
