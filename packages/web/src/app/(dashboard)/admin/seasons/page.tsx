@@ -55,6 +55,8 @@ interface SeasonRow {
   status: SeasonStatus;
   team_count: number;
   created_at: string;
+  /** True once a frozen snapshot exists (snapshot_ready). */
+  has_snapshot?: boolean;
   allow_late_registration: boolean;
   allow_roster_changes: boolean;
   allow_late_withdrawal: boolean;
@@ -630,9 +632,11 @@ export default function AdminSeasonsPage() {
 
   const handleSnapshot = async (season: SeasonRow) => {
     const confirmed = await confirm({
-      title: "Generate final snapshot?",
-      description: `This will freeze rankings for "${season.name}". Once generated, rankings cannot be changed.`,
-      confirmLabel: "Generate Snapshot",
+      title: season.has_snapshot ? "Regenerate snapshot?" : "Generate final snapshot?",
+      description: season.has_snapshot
+        ? `This season already has a frozen snapshot. Regenerating recomputes it from current data and replaces the frozen rankings for "${season.name}".`
+        : `This will freeze rankings for "${season.name}". Rankings served from the snapshot stay fixed until you regenerate it.`,
+      confirmLabel: season.has_snapshot ? "Regenerate Snapshot" : "Generate Snapshot",
     });
     if (!confirmed) return;
 
@@ -658,6 +662,10 @@ export default function AdminSeasonsPage() {
         type: "success",
         text: `Snapshot created: ${json.team_count} teams, ${json.member_count} members.`,
       });
+      // The button state and the dialog copy read `has_snapshot`; refresh the
+      // list so a second click is described as a regeneration, not a new
+      // freeze.
+      await mutateRows();
     } catch (err) {
       setMessage({
         type: "error",
@@ -810,10 +818,12 @@ export default function AdminSeasonsPage() {
 
       {/* Table */}
       {!loading && (
-        // A failed load is not an empty table: with the banner above already
-        // naming the failure, the empty state below told the admin "create a
-        // season" while their seasons sat unreachable behind the 500.
-        error !== null ? null :
+        // A failed REVALIDATION is not an empty table and not a reason to
+        // hide the last good rows: the banner above names the failure, and
+        // dropping cached rows under it made an admin acting on a transient
+        // 500 lose sight of the seasons they were managing (the same rule the
+        // compare page follows: keep stale rows, flag them).
+        error !== null && rows.length === 0 ? null :
         rows.length === 0 ? (
             <Empty
               title="No seasons yet. Create one to get started."
@@ -1011,9 +1021,13 @@ function SeasonTableRow({
                 className={rowIconClassName}
                 onClick={onSnapshot}
                 disabled={snapshotting === row.id}
-                aria-label="Generate snapshot"
+                aria-label={row.has_snapshot ? "Regenerate snapshot" : "Generate snapshot"}
+                title={row.has_snapshot ? "Snapshot generated — click to regenerate" : "Generate snapshot"}
               >
-                <Camera strokeWidth={1.5} />
+                <Camera
+                  strokeWidth={1.5}
+                  className={cn(row.has_snapshot && "text-emerald-500")}
+                />
               </Button>
             )}
 

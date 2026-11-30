@@ -58,6 +58,11 @@ export async function GET(request: Request) {
       status: deriveSeasonStatus(r.start_date, r.end_date),
       team_count: r.team_count,
       created_at: r.created_at,
+      // Round 64: the admin page could not tell which seasons already had a
+      // frozen snapshot, so its "Generate snapshot" button and its "rankings
+      // cannot be changed" copy both read as one-shot while the route is an
+      // idempotent INSERT OR REPLACE that can be re-run.
+      has_snapshot: r.has_snapshot === 1,
       allow_late_registration: !!r.allow_late_registration,
       allow_roster_changes: !!r.allow_roster_changes,
       allow_late_withdrawal: !!r.allow_late_withdrawal,
@@ -186,9 +191,16 @@ export async function POST(request: Request) {
       // A per-team failure is not a conflict skip: those teams are simply not
       // registered, and an upcoming season cannot repair that through Sync
       // Rosters. Say so instead of a bare 201 that reads as full success.
+      // A failed team whose compensating deletes also failed (`residue`) is
+      // worse: its orphan seat can block a member from joining any other
+      // team, so the wording has to point at the rows, not just the teams.
       if (result.failed > 0) {
         autoRegistrationWarning =
           `Season created, but ${result.failed} team(s) could not be auto-registered. A member may already hold a seat on another team — check those teams and register them manually before it starts.`;
+        if (result.residue > 0) {
+          autoRegistrationWarning +=
+            ` ${result.residue} team(s) also left partial rows that could not be cleaned up automatically; remove their leftover season_team_members rows for this season before members try to register elsewhere.`;
+        }
       }
     } catch (err) {
       // Best-effort, but not silent: an empty roster is exactly the state a
