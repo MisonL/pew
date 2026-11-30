@@ -6,7 +6,7 @@
 
 import type { D1Database, KVNamespace } from "@cloudflare/workers-types";
 import { withCache, TTL_10M } from "../cache";
-import { isWindowDate } from "./filters";
+import { isWindowDate, normalizeWindowDate } from "./filters";
 
 // ---------------------------------------------------------------------------
 // Cache Keys
@@ -494,6 +494,10 @@ async function handleGetSeasonTeamTokens(
       { status: 400 }
     );
   }
+  // Canonical ISO: a bare `YYYY-MM-DD` upper bound is exclusive (`<`) and a
+  // raw prefix string silently dropped the last day's rows.
+  const fromDate = normalizeWindowDate(req.fromDate) as string;
+  const toDate = normalizeWindowDate(req.toDate) as string;
 
   const results = await db
     .prepare(
@@ -515,7 +519,7 @@ async function handleGetSeasonTeamTokens(
       GROUP BY st.team_id
       ORDER BY total_tokens DESC, st.team_id`
     )
-    .bind(req.fromDate, req.toDate, req.seasonId)
+    .bind(fromDate, toDate, req.seasonId)
     .all<TeamTokenRow>();
 
   return Response.json({ result: results.results });
@@ -531,6 +535,8 @@ async function handleGetSeasonMemberTokens(
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) as string;
+  const toDate = normalizeWindowDate(req.toDate) as string;
 
   let sql = `${SEASON_USER_TOKENS_CTE}
     SELECT
@@ -559,7 +565,7 @@ async function handleGetSeasonMemberTokens(
 
   const results = await db
     .prepare(sql)
-    .bind(req.fromDate, req.toDate, req.seasonId, JSON.stringify(req.teamIds))
+    .bind(fromDate, toDate, req.seasonId, JSON.stringify(req.teamIds))
     .all<MemberTokenRow>();
 
   return Response.json({ result: results.results });
@@ -575,6 +581,8 @@ async function handleGetSeasonTeamSessionStats(
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) as string;
+  const toDate = normalizeWindowDate(req.toDate) as string;
 
   const results = await db
     .prepare(
@@ -589,7 +597,7 @@ async function handleGetSeasonTeamSessionStats(
          AND stm.team_id IN (SELECT value FROM json_each(?))
        GROUP BY stm.team_id`
     )
-    .bind(req.fromDate, req.toDate, req.seasonId, JSON.stringify(req.teamIds))
+    .bind(fromDate, toDate, req.seasonId, JSON.stringify(req.teamIds))
     .all<TeamSessionStatsRow>();
 
   return Response.json({ result: results.results });
@@ -605,6 +613,8 @@ async function handleGetSeasonMemberSessionStats(
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) as string;
+  const toDate = normalizeWindowDate(req.toDate) as string;
 
   const results = await db
     .prepare(
@@ -620,7 +630,7 @@ async function handleGetSeasonMemberSessionStats(
          AND stm.team_id IN (SELECT value FROM json_each(?))
        GROUP BY stm.team_id, stm.user_id`
     )
-    .bind(req.fromDate, req.toDate, req.seasonId, JSON.stringify(req.teamIds))
+    .bind(fromDate, toDate, req.seasonId, JSON.stringify(req.teamIds))
     .all<MemberSessionStatsRow>();
 
   return Response.json({ result: results.results });
@@ -652,6 +662,10 @@ async function handleAggregateTeamTokens(
       { status: 400 }
     );
   }
+  // Canonical ISO: a bare `YYYY-MM-DD` upper bound is exclusive (`<`) and a
+  // raw prefix string silently dropped the last day's rows.
+  const fromDate = normalizeWindowDate(req.fromDate) as string;
+  const toDate = normalizeWindowDate(req.toDate) as string;
 
   const results = await db
     .prepare(
@@ -669,7 +683,7 @@ async function handleAggregateTeamTokens(
       GROUP BY st.team_id
       ORDER BY total_tokens DESC, st.team_id`
     )
-    .bind(req.fromDate, req.toDate, req.seasonId)
+    .bind(fromDate, toDate, req.seasonId)
     .all<TeamAggRow>();
 
   return Response.json({ result: results.results });
@@ -685,6 +699,8 @@ async function handleAggregateMemberTokens(
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) as string;
+  const toDate = normalizeWindowDate(req.toDate) as string;
 
   const results = await db
     .prepare(
@@ -703,7 +719,7 @@ async function handleAggregateMemberTokens(
       GROUP BY tm.team_id, tm.user_id
       ORDER BY total_tokens DESC, tm.team_id, tm.user_id`
     )
-    .bind(req.fromDate, req.toDate, req.seasonId, JSON.stringify(req.teamIds))
+    .bind(fromDate, toDate, req.seasonId, JSON.stringify(req.teamIds))
     .all<MemberAggRow>();
 
   return Response.json({ result: results.results });

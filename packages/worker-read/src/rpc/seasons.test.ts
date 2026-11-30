@@ -855,8 +855,8 @@ describe("seasons RPC handlers", () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ result: rows });
       expect(db.bind).toHaveBeenCalledWith(
-        "2026-01-01T00:00:00Z",
-        "2026-04-01T00:00:00Z",
+        "2026-01-01T00:00:00.000Z",
+        "2026-04-01T00:00:00.000Z",
         "s1",
       );
     });
@@ -933,7 +933,7 @@ describe("seasons RPC handlers", () => {
       // Identifier lists use one JSON parameter regardless of cardinality.
       const sql = (db.prepare as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
       expect(sql).toContain("IN (SELECT value FROM json_each(?))");
-      expect(db.bind).toHaveBeenCalledWith("2026-01-01T00:00:00Z", "2026-04-01T00:00:00Z", "s1", JSON.stringify(["t1", "t2"]));
+      expect(db.bind).toHaveBeenCalledWith("2026-01-01T00:00:00.000Z", "2026-04-01T00:00:00.000Z", "s1", JSON.stringify(["t1", "t2"]));
     });
 
     it("should return 400 when teamIds is empty array", async () => {

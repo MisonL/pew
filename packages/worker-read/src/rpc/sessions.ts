@@ -5,7 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
-import { isValidOptionalFilter, isWindowDate } from "./filters";
+import { isValidOptionalFilter, isWindowDate, normalizeWindowDate } from "./filters";
 import { clampedLimit, clampedOffset } from "./pagination";
 
 /** A userId is bound straight into SQL: it must be a string, not just truthy. */
@@ -251,7 +251,11 @@ async function handleGetSessionRecords(
     "sr.started_at >= ?",
     "sr.started_at < ?",
   ];
-  const params: unknown[] = [req.userId, req.fromDate, req.toDate];
+  const params: unknown[] = [
+    req.userId,
+    normalizeWindowDate(req.fromDate) ?? req.fromDate,
+    normalizeWindowDate(req.toDate) ?? req.toDate,
+  ];
 
   if (req.source) {
     conditions.push("sr.source = ?");

@@ -20,21 +20,42 @@ const BARE_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
  * comparison; anything else would either fail the bind or compare as a
  * different type and match nothing.
  */
+/**
+ * A window bound: a full ISO 8601 timestamp, or a bare `YYYY-MM-DD` day that
+ * this function leaves spelled as the user sent it.
+ *
+ * `normalizeWindowDate` turns the result into the canonical form the SQL
+ * compares against: a bare day becomes its UTC midnight, which is the correct
+ * LOWER bound (`>= '2026-03-15T00:00:00.000Z'`) but an EXCLUSIVE-feeling upper
+ * bound — a bare `to` passed as a raw string compared `'2026-03-15' <
+ * '2026-03-15T10:00…'` and silently dropped the day's last rows. Callers
+ * comparing with `<`/`>=` must normalize first; the web callers already send
+ * full ISO, so this only matters for direct API/RPC use.
+ */
 export function isWindowDate(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  if (isValidISODate(value)) return true;
+  return windowDateInstant(value) !== null;
+}
+
+/** Normalize a window bound to canonical ISO, or null when it is not one. */
+export function normalizeWindowDate(value: unknown): string | null {
+  return windowDateInstant(value);
+}
+
+function windowDateInstant(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  if (isValidISODate(value)) return new Date(value).toISOString();
   const bare = BARE_DATE_RE.exec(value);
-  if (!bare) return false;
+  if (!bare) return null;
   // Same calendar check as isValidISODate: Date.parse rolls "2026-02-30"
   // over to March 2, which would silently shift the window.
   const [, year, month, day] = bare;
   const parsed = new Date(`${value}T00:00:00Z`);
-  return (
+  const valid =
     Number.isFinite(parsed.getTime()) &&
     parsed.getUTCFullYear() === Number(year) &&
     parsed.getUTCMonth() + 1 === Number(month) &&
-    parsed.getUTCDate() === Number(day)
-  );
+    parsed.getUTCDate() === Number(day);
+  return valid ? parsed.toISOString() : null;
 }
 
 /**
