@@ -41,6 +41,8 @@ function fixture(opts: {
   builtVersion?: string;
   /** Make `docker compose up -d` exit non-zero (a service failed to start). */
   composeUpFails?: boolean;
+  /** Add an uncommitted `.env` after the seed commit (the dirty-tree scenario). */
+  dirty?: boolean;
 }) {
   const root = mkdtempSync(join(tmpdir(), "pew-upgrade-"));
   dirs.push(root);
@@ -54,7 +56,12 @@ function fixture(opts: {
   writeFileSync(join(selfhost, "upgrade.sh"), readFileSync(SCRIPT), { mode: 0o755 });
 
   execFileSync("git", ["init", "--quiet", repo]);
-  execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "--quiet", "-m", "seed"]);
+  // The real upgrade script now refuses a dirty tree before building so its
+  // OCI revision label describes the actual checkout. Make this fixture a clean
+  // repository just like the documented deployment procedure.
+  execFileSync("git", ["-C", repo, "add", "package.json", "deploy/selfhost/backup.sh", "deploy/selfhost/upgrade.sh"]);
+  execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "--quiet", "-m", "seed"]);
+  if (opts.dirty) writeFileSync(join(selfhost, "dirty.txt"), "uncommitted\n");
   const head = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 
   const argvLog = join(root, "argv.log");
@@ -323,6 +330,63 @@ describe("selfhost upgrade.sh", () => {
     expect(out).toContain("upgrade.sh");
   });
 
+  it("prints the full usage when invoked by a relative path", async () => {
+    const f = fixture({});
+    // The documented invocation is `bash deploy/selfhost/upgrade.sh --help`.
+    // After `cd "$(dirname "$0")"` the old sed read a relative "$0" and
+    // printed NOTHING with exit 0. The fixture lays the script at
+    // <root>/repo/deploy/selfhost, so invoke it relative to <root>/repo.
+    const repoRoot = join(f.root, "repo");
+    let out: string;
+    try {
+      out = execFileSync(
+        "bash",
+        ["deploy/selfhost/upgrade.sh", "--help"],
+        { cwd: repoRoot, encoding: "utf8", env: { PATH: `${join(f.root, "bin")}:${process.env.PATH}`, HOME: f.root } },
+      );
+    } catch (err) {
+      const e = err as { stderr?: string; stdout?: string };
+      throw new Error(`relative --help failed: stdout=${e.stdout} stderr=${e.stderr}`);
+    }
+    expect(out).toContain("Usage:");
+    expect(out).toContain("PEW_UPGRADE_ALLOW_DIRTY");
+    expect(out).toContain("PEW_UPGRADE_NO_RESTART");
+  });
+
+  it("refuses to build a dirty tree before doing any work", async () => {
+    const f = fixture({ dirty: true });
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1" });
+    expect(code).not.toBe(0);
+    expect(out).toContain("uncommitted changes");
+    const log = existsSync(f.argvLog) ? readFileSync(f.argvLog, "utf8") : "";
+    expect(log).not.toContain("compose build");
+    expect(existsSync(join(f.root, "backup.log"))).toBe(false);
+  });
+
+  it("tags the currently running images for rollback before rebuilding", async () => {
+    const f = fixture({});
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1" });
+    expect(code, out).toBe(0);
+    const argv = readFileSync(f.argvLog, "utf8");
+    // The README rollback runbook restores these tags; the script has to
+    // create them, or a one-button upgrade leaves nothing to roll back to.
+    expect(argv).toContain("docker tag pew-selfhost:local pew-selfhost:previous");
+    expect(argv).toContain("docker tag pew:standalone pew:standalone.previous");
+    // …and the tag happens BEFORE the build, so the build's overwrite of
+    // :local cannot lose the old image.
+    expect(argv.indexOf("docker tag pew:standalone")).toBeLessThan(argv.indexOf("compose build"));
+  });
+
+  it("fails without restarting when the built image lacks provenance labels", async () => {
+    // Under a real (restarting) run the label check used to happen only after
+    // `compose up -d` had already swapped the stack.
+    const f = fixture({ builtRevision: "" });
+    const { code, out } = await f.run(["--skip-backup"]);
+    expect(code).not.toBe(0);
+    expect(out).toContain("built image 'pew:standalone' revision is '<empty>'");
+    expect(readFileSync(f.argvLog, "utf8")).not.toContain("compose up");
+  });
+
   it("rejects an unknown argument", async () => {
     const f = fixture({});
     const { code, out } = await f.run(["--nonsense"]);
@@ -336,7 +400,9 @@ describe("selfhost upgrade.sh", () => {
     // silently created as an empty directory.
     const f = fixture({});
     writeFileSync(join(f.selfhost, ".env"), "RQLITE_USERNAME=someone\n");
-    const { code, out } = await f.run(["--skip-backup"]);
+    // The .env written here is itself an uncommitted change; opt out of the
+    // clean-tree refusal so this test keeps exercising the auth guard.
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_ALLOW_DIRTY: "1" });
     expect(code).not.toBe(0);
     expect(out).toContain(".rqlite-auth.json is missing");
     expect(existsSync(f.argvLog)).toBe(false);
@@ -349,7 +415,7 @@ describe("selfhost upgrade.sh", () => {
     // side effects from a run that was going to abort anyway.
     const f = fixture({});
     writeFileSync(join(f.selfhost, ".env"), "RQLITE_USERNAME=someone\n");
-    const { code, out } = await f.run([]);
+    const { code, out } = await f.run([], { PEW_UPGRADE_ALLOW_DIRTY: "1" });
     expect(code).not.toBe(0);
     expect(out).toContain(".rqlite-auth.json is missing");
     expect(existsSync(join(f.root, "backup.log"))).toBe(false);
@@ -362,23 +428,33 @@ describe("selfhost upgrade.sh", () => {
     // for.
     const f = fixture({});
     writeFileSync(join(f.selfhost, ".env"), "  export RQLITE_USERNAME=someone\n");
-    const { code, out } = await f.run(["--skip-backup"]);
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_ALLOW_DIRTY: "1" });
     expect(code).not.toBe(0);
     expect(out).toContain(".rqlite-auth.json is missing");
+  });
+
+  it("does not demand an auth file for a quoted-empty RQLITE_USERNAME", async () => {
+    // `RQLITE_USERNAME=""` is a valid unauthenticated configuration; the old
+    // `RQLITE_USERNAME=.+` regex matched the two quote characters and refused.
+    const f = fixture({});
+    writeFileSync(join(f.selfhost, ".env"), 'RQLITE_USERNAME=""\n');
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1", PEW_UPGRADE_ALLOW_DIRTY: "1" });
+    expect(code, out).toBe(0);
+    expect(out).not.toContain(".rqlite-auth.json is missing");
   });
 
   it("proceeds when the auth file exists", async () => {
     const f = fixture({});
     writeFileSync(join(f.selfhost, ".env"), "RQLITE_USERNAME=someone\n");
     writeFileSync(join(f.selfhost, ".rqlite-auth.json"), "[]\n");
-    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1" });
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1", PEW_UPGRADE_ALLOW_DIRTY: "1" });
     expect(code, out).toBe(0);
   });
 
   it("warns about a world-readable .env without stopping", async () => {
     const f = fixture({});
     writeFileSync(join(f.selfhost, ".env"), "X=1\n", { mode: 0o644 });
-    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1" });
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1", PEW_UPGRADE_ALLOW_DIRTY: "1" });
     expect(code, out).toBe(0);
     expect(out).toContain("WARNING: .env is 644");
   });
