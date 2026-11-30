@@ -337,6 +337,21 @@ describe("pricing", () => {
   describe("lookupPricing", () => {
     const defaultMap = getDefaultPricingMap();
 
+    it("ignores inherited keys on the models map", () => {
+      // Model names come from uploaded records. A plain-object lookup for
+      // "constructor" / "toString" returned Object.prototype members, whose
+      // fields are non-numbers, and the cost estimate came out NaN.
+      const map = {
+        ...defaultMap,
+        models: Object.create(null) as Record<string, never>,
+        prefixes: [],
+      };
+      expect(() => lookupPricing(map as typeof defaultMap, "constructor")).not.toThrow();
+      const p = lookupPricing(map as typeof defaultMap, "constructor");
+      expect(Number.isFinite(p.input)).toBe(true);
+      expect(Number.isFinite(p.output)).toBe(true);
+    });
+
     it("should resolve via prefix when models table is empty", () => {
       const p = lookupPricing(defaultMap, "o3");
       expect(p).toEqual({ input: 10, output: 40, cached: 2.5 });

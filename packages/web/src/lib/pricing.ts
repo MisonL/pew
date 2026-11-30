@@ -259,17 +259,27 @@ export function lookupPricing(
 ): ModelPricing {
   const { models } = pricingMap;
 
-  const exact = models[model];
+  // `models` is a plain object and the model name comes from uploaded
+  // records, so a lookup must consult OWN keys only: `models["constructor"]`
+  // or `models["toString"]` otherwise returns an inherited function, which
+  // flows into the cost arithmetic as a non-price and yields NaN.
+  const own = (key: string): ModelPricing | undefined =>
+    Object.hasOwn(models, key) ? models[key] : undefined;
+
+  const exact = own(model);
   if (exact) return exact;
 
   const bare = bareModelName(model);
-  if (models[bare]) return models[bare];
+  const bareHit = own(bare);
+  if (bareHit) return bareHit;
 
   const norm = normalizeForMatch(model);
-  if (models[norm]) return models[norm];
+  const normHit = own(norm);
+  if (normHit) return normHit;
 
   const stripped = stripVariantSuffix(norm);
-  if (models[stripped]) return models[stripped];
+  const strippedHit = own(stripped);
+  if (strippedHit) return strippedHit;
 
   // Prefix match (Gemini models often include "models/" prefix)
   const cleanModel = model.replace(/^models\//, "");
@@ -280,7 +290,9 @@ export function lookupPricing(
   if (prefixMatch) return prefixMatch.pricing;
 
   if (source) {
-    const srcDefault = pricingMap.sourceDefaults[source];
+    const srcDefault = Object.hasOwn(pricingMap.sourceDefaults, source)
+      ? pricingMap.sourceDefaults[source]
+      : undefined;
     if (srcDefault) return srcDefault;
   }
 

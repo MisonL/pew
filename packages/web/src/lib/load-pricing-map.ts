@@ -64,8 +64,10 @@ async function loadPricingMapUncached(db: PricingMapDb): Promise<PricingMap> {
       snapshotId: createHash("sha256").update(snapshot || "[]").digest("hex"),
       fetchedAt: dynamic.map((e) => e.updatedAt).filter(Boolean).sort().at(-1) ?? null, effectiveAt: null };
     return map;
-  } catch {
-    console.error("loadPricingMap: dynamic pricing unavailable");
+  } catch (err) {
+    // Keep the cause: a bare fixed string could not tell a KV outage from an
+    // upstream parsing failure, and this fallback is the only trace of it.
+    console.error("loadPricingMap: dynamic pricing unavailable:", err);
     const map = getDefaultPricingMap();
     map.meta = { status: "fallback", snapshotId: createHash("sha256").update(JSON.stringify(map)).digest("hex"), fetchedAt: null, effectiveAt: null };
     return map;

@@ -22,7 +22,9 @@ export async function POST(request: Request) {
       { show: changes > 0 },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  } catch {
+  } catch (err) {
+    // A bare 503 with no log left the operator nothing to diagnose from.
+    console.error("Failed to load CLI upgrade notice:", err);
     return NextResponse.json(
       { error: "Could not load CLI upgrade notice" },
       { status: 503 },

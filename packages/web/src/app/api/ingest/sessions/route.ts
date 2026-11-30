@@ -14,4 +14,5 @@ export const POST = createIngestHandler({
   validateRecord: validateSessionIngestRecord,
   getWorkerUrl: () => resolveIngestUrl("sessions"),
   entityName: "session records",
+  maxConcurrent: 8,
 });
