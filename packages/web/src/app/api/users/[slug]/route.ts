@@ -229,7 +229,9 @@ export async function GET(
 
     return jsonResponse(request, {
       user: {
-        name: user.name,
+        // Prefer the nickname, matching the leaderboard and the server
+        // metadata; the raw `name` stays for backward compatibility.
+        name: user.nickname ?? user.name,
         image: user.image,
         slug: user.slug,
         created_at: user.created_at,

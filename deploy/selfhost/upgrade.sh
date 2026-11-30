@@ -26,7 +26,35 @@
 set -eu
 umask 077
 
+# Keep the invocation path before `cd`. `--help` used to sed "$0" AFTER the cd,
+# so a relative invocation (the documented `bash deploy/selfhost/upgrade.sh
+# --help`) printed nothing and exited 0; an absolute one printed only lines
+# 2-20 and silently omitted the variables below.
 cd "$(dirname "$0")"
+
+usage() {
+  cat <<'USAGE'
+One-shot selfhost upgrade: back up, rebuild with provenance, restart, verify.
+
+Usage: bash upgrade.sh [--dry-run] [--skip-backup]
+
+  --dry-run       Print every side-effecting command instead of running it.
+  --skip-backup   Skip the rqlite backup (the README explains when that is OK).
+  -h, --help      Show this help.
+
+Environment:
+  PEW_UPGRADE_HEALTH_TIMEOUT_S  Seconds to wait for the web healthcheck (default 300).
+  PEW_UPGRADE_NO_RESTART=1      Build and verify labels, leave containers running.
+  PEW_UPGRADE_ALLOW_DIRTY=1     Proceed despite uncommitted changes (the OCI
+                                revision label then does not describe the tree).
+  PEW_BACKUP_DIR                Backup target directory (default ~/pew-backups).
+  PEW_BACKUP_LOCK               flock path shared with the backup cron job.
+
+Before the build, the current pew-selfhost:local and pew:standalone images are
+tagged as *.previous with pure `docker tag` operations (no image is rebuilt),
+so the README rollback sequence has the old image to restore.
+USAGE
+}
 
 DRY_RUN=0
 SKIP_BACKUP=0
@@ -35,7 +63,7 @@ for arg in "$@"; do
     --dry-run) DRY_RUN=1 ;;
     --skip-backup) SKIP_BACKUP=1 ;;
     -h|--help)
-      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      usage
       exit 0 ;;
     *)
       echo "upgrade.sh: unknown argument: $arg" >&2
@@ -65,6 +93,17 @@ REVISION=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null) \
   || { echo "upgrade.sh: cannot read the git revision of the repository" >&2; exit 1; }
 VERSION=$(node -p "require('$REPO_ROOT/package.json').version" 2>/dev/null) \
   || { echo "upgrade.sh: cannot read package.json version" >&2; exit 1; }
+
+# The provenance label claims REVISION, but an uncommitted tree builds
+# something else — the exact "running image does not match its label"
+# confusion this script exists to prevent. Refuse by default; an operator who
+# knows what they are doing can opt out.
+if [ "${PEW_UPGRADE_ALLOW_DIRTY:-0}" != "1" ] \
+  && [ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]; then
+  echo "upgrade.sh: the repository has uncommitted changes; the PEW_REVISION label would not describe what is built." >&2
+  echo "  Commit or stash them first, or set PEW_UPGRADE_ALLOW_DIRTY=1 if this is intentional." >&2
+  exit 1
+fi
 
 # Validate every override before the first side effect (backup, build, up -d).
 # Discovered after `up -d`, a typo leaves the new stack running while the
@@ -98,7 +137,18 @@ fi
 # A shell-sourced .env can carry `export RQLITE_USERNAME=...` or an indented
 # continuation; anchoring on `^RQLITE_` missed both spellings and the stack
 # came up unauthenticated — the exact failure this guard exists to stop.
-if grep -qE '^[[:space:]]*(export[[:space:]]+)?RQLITE_USERNAME=.+' .env 2>/dev/null && [ ! -f .rqlite-auth.json ]; then
+# The value must be non-empty AFTER stripping surrounding quotes: the old
+# `RQLITE_USERNAME=.+` matched a quoted-empty `RQLITE_USERNAME=""` (two quote
+# characters) and demanded an auth file for an unauthenticated configuration.
+rqlite_username_is_set() {
+  [ -f .env ] || return 1
+  local value
+  value=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?RQLITE_USERNAME=(.*)$/\2/p' .env | tail -n 1)
+  # Drop one layer of matching quotes, then trim whitespace.
+  value=$(printf '%s' "$value" | sed -E "s/^[\"']//; s/[\"']\$//" | tr -d '[:space:]')
+  [ -n "$value" ]
+}
+if rqlite_username_is_set && [ ! -f .rqlite-auth.json ]; then
   echo "upgrade.sh: RQLITE_USERNAME is set but .rqlite-auth.json is missing." >&2
   echo "  Re-render it first (see the Quickstart sequence in README.md), or rqlite" >&2
   echo "  will start without authentication." >&2
@@ -145,6 +195,19 @@ if [ "$SKIP_BACKUP" -eq 0 ]; then
   fi
 fi
 
+echo "==> tagging the current images for rollback"
+# The README rollback runbook restores pew-selfhost:previous /
+# pew:standalone.previous, but only ever told the operator to tag them by hand
+# before building — nobody running this one-shot script did, so there was no
+# previous image to roll back to. Pure `docker tag` (no rebuild); a first-ever
+# install simply has nothing to tag.
+for pair in "pew-selfhost:local pew-selfhost:previous" "pew:standalone pew:standalone.previous"; do
+  set -- $pair
+  if run docker image inspect --raw "$1" >/dev/null 2>&1; then
+    run docker tag "$1" "$2"
+  fi
+done
+
 echo "==> building images (revision $REVISION, version $VERSION)"
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "DRY-RUN: PEW_REVISION=$REVISION PEW_VERSION=$VERSION docker compose build"
@@ -152,17 +215,10 @@ else
   PEW_REVISION="$REVISION" PEW_VERSION="$VERSION" docker compose build
 fi
 
-if [ "${PEW_UPGRADE_NO_RESTART:-0}" = "1" ]; then
-  echo "==> PEW_UPGRADE_NO_RESTART=1 — not restarting containers"
-  if [ "$DRY_RUN" -eq 1 ]; then
-    echo "DRY-RUN: docker inspect <built web image> --format revision/version labels"
-    echo "DRY-RUN complete"
-    exit 0
-  fi
-  # The documented reason for this mode is a window pre-warm: build now, swap
-  # later. It must still prove the image it just built is traceable, which is
-  # exactly the failure this script exists to catch — a build that lost
-  # PEW_REVISION starts fine and only fails later, at the next real upgrade.
+# Prove the built image is traceable BEFORE it replaces the running one. A
+# build that lost its PEW_REVISION starts fine and only fails later, and the
+# old post-up check had already swapped the stack by the time it could say so.
+verify_built_image() {
   WEB_IMAGE=$(docker compose config --format json 2>/dev/null \
     | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).services.web.image" 2>/dev/null) || WEB_IMAGE=""
   if [ -z "$WEB_IMAGE" ]; then
@@ -172,7 +228,7 @@ if [ "${PEW_UPGRADE_NO_RESTART:-0}" = "1" ]; then
   built_revision=$(docker image inspect "$WEB_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)
   if [ "$built_revision" != "$REVISION" ]; then
     echo "upgrade.sh: built image '$WEB_IMAGE' revision is '${built_revision:-<empty>}', expected '$REVISION'" >&2
-    echo "  The image was built without PEW_REVISION. Nothing was restarted; rebuild before using it:" >&2
+    echo "  The image was built without PEW_REVISION. Containers were not restarted; rebuild before using it:" >&2
     echo "    PEW_REVISION=$REVISION PEW_VERSION=$VERSION docker compose build" >&2
     exit 1
   fi
@@ -181,6 +237,24 @@ if [ "${PEW_UPGRADE_NO_RESTART:-0}" = "1" ]; then
     echo "upgrade.sh: built image '$WEB_IMAGE' version is '${built_version:-<empty>}', expected '$VERSION'" >&2
     exit 1
   fi
+}
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "DRY-RUN: docker inspect <built web image> --format revision/version labels"
+else
+  verify_built_image
+fi
+
+if [ "${PEW_UPGRADE_NO_RESTART:-0}" = "1" ]; then
+  echo "==> PEW_UPGRADE_NO_RESTART=1 — not restarting containers"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "DRY-RUN complete"
+    exit 0
+  fi
+  # The documented reason for this mode is a window pre-warm: build now, swap
+  # later. It must still prove the image it just built is traceable, which is
+  # exactly the failure this script exists to catch — a build that lost
+  # PEW_REVISION starts fine and only fails later, at the next real upgrade.
   echo "✅ built $REVISION ($VERSION); labels verified (containers untouched)"
   exit 0
 fi

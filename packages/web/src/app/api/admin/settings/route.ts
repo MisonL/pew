@@ -30,7 +30,7 @@ export async function GET(request: Request) {
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
     if (isMissingTableMessage(msg)) {
-      return NextResponse.json({ settings: [] });
+      return privateJson({ settings: [] });
     }
     console.error("Failed to load settings:", err);
     return NextResponse.json(

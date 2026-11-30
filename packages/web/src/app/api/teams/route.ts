@@ -14,6 +14,7 @@ import { getDbRead, getDbWrite } from "@/lib/db";
 import { readJsonBody } from "@/lib/request-json";
 import type { TeamRow } from "@/lib/rpc-types";
 import { isMissingTableMessage } from "@/lib/missing-table";
+import { privateJson } from "@/lib/private-json";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -65,7 +66,7 @@ export async function GET(request: Request) {
     // Gracefully degrade if teams table doesn't exist yet
     const msg = err instanceof Error ? err.message : String(err);
     if (isMissingTableMessage(msg)) {
-      return NextResponse.json({ teams: [] });
+      return privateJson({ teams: [] });
     }
     console.error("Failed to query teams:", err);
     return NextResponse.json({ error: "Failed to load teams" }, { status: 500 });

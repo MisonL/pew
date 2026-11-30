@@ -49,6 +49,18 @@ describe("GET /api/usage", () => {
       });
     });
 
+    it("returns 429 for an authenticated bulk-read loop before querying", async () => {
+      vi.mocked(resolveUser).mockResolvedValue({ userId: "u-rate", email: "test@example.com" });
+      const { inMemoryRateLimiter, AUTHENTICATED_READ_RATE_LIMIT } = await import("@/lib/rate-limit");
+      for (let i = 0; i < AUTHENTICATED_READ_RATE_LIMIT.maxRequests; i++) {
+        inMemoryRateLimiter.check("read:user:u-rate", AUTHENTICATED_READ_RATE_LIMIT);
+      }
+      const res = await GET(makeGetRequest("/api/usage"));
+      expect(res.status).toBe(429);
+      expect(res.headers.get("Retry-After")).toBeTruthy();
+      expect(mockDbRead.getUsageRecords).not.toHaveBeenCalled();
+    });
+
     it("should query with default date range (last 30 days)", async () => {
       mockDbRead.getUsageRecords.mockResolvedValueOnce([]);
 

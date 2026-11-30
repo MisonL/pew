@@ -583,7 +583,7 @@ export default function AdminStoragePage() {
               )}
 
                            {/* User table — a failed load is not "no users" (banner above) */}
-              {error !== null ? null : filteredUsers.length === 0 ? (
+              {error !== null && users.length === 0 ? null : filteredUsers.length === 0 ? (
                 <Empty
                   title={search ? "No users match your filter." : "No users found."}
                   className="rounded-basalt-card bg-basalt-secondary p-8"

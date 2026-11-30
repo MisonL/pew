@@ -105,6 +105,28 @@ describe("registerWithInvite", () => {
     }
   });
 
+  it("answers a missing invite before revealing a reserved admin email", async () => {
+    // The reserved-email message is on the route's client-facing allowlist.
+    // Keep the invite-format gate first: otherwise an anonymous caller without
+    // any code can probe which addresses are administrators, one 400 at a time.
+    const before = process.env.ADMIN_EMAILS;
+    process.env.ADMIN_EMAILS = "admin@corp.example";
+    try {
+      await expect(
+        registerWithInvite({
+          email: "admin@corp.example",
+          name: "A",
+          password: "password123",
+          inviteCode: "",
+        })
+      ).rejects.toThrow(/invite/i);
+      expect(dbWrite.execute).not.toHaveBeenCalled();
+    } finally {
+      if (before === undefined) delete process.env.ADMIN_EMAILS;
+      else process.env.ADMIN_EMAILS = before;
+    }
+  });
+
   it("rejects a malformed invite code before touching the database", async () => {
     await expect(
       registerWithInvite({ email: "n@x.y", name: "N", password: "password123", inviteCode: "bad!" })

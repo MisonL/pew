@@ -2244,6 +2244,59 @@ describe("executeSync", () => {
     expect(pi2!.output_tokens).toBe(200);    // Preserved
   });
 
+  it("does not double the queue when a failed file is re-read after a full scan", async () => {
+    // Scenario: cursors.json is lost (reset / corruption) so the next run is a
+    // full scan; one file's parser throws during it while another succeeds.
+    // The successful file's rebucketing removed the failed file's bucket from
+    // this scan's output, so `carriedRecords` kept its previous queue row;
+    // the failed path was also excluded from knownFilePaths, so once the
+    // parser recovered the file looked brand new and the next incremental
+    // scan SUMmed its entire history on top of that carried row.
+    const goodDir = join(dataDir, ".claude", "projects", "proj-r64-good");
+    const badDir = join(dataDir, ".claude", "projects", "proj-r64-bad");
+    await mkdir(goodDir, { recursive: true });
+    await mkdir(badDir, { recursive: true });
+    await writeFile(
+      join(goodDir, "session.jsonl"),
+      `${claudeLine("2026-03-07T10:15:00.000Z", 1000, 100)}\n`,
+    );
+    await writeFile(
+      join(badDir, "session.jsonl"),
+      `${claudeLine("2026-03-07T10:30:00.000Z", 2000, 200)}\n`,
+    );
+
+    await executeSync({ stateDir, deviceId: "dev-1", claudeDir: join(dataDir, ".claude") });
+    const initial = (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord);
+    expect(initial).toHaveLength(2);
+
+    // Lose every cursor: the next run is a full scan.
+    await rm(join(stateDir, "cursors.json"), { force: true });
+
+    const claudeParser = await import("../parsers/claude.js");
+    const origParse = claudeParser.parseClaudeFile;
+    const spy = vi.spyOn(claudeParser, "parseClaudeFile").mockImplementation(
+      async (opts) => {
+        if (opts.filePath.includes("proj-r64-bad")) throw new Error("Simulated parser explosion");
+        return origParse(opts);
+      },
+    );
+    try {
+      await executeSync({ stateDir, deviceId: "dev-1", claudeDir: join(dataDir, ".claude") });
+    } finally {
+      spy.mockRestore();
+    }
+
+    // The parser recovered (e.g. the tool was upgraded) and the file synced.
+    await executeSync({ stateDir, deviceId: "dev-1", claudeDir: join(dataDir, ".claude") });
+
+    const records = (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord);
+    const at1030 = records.find((r) => r.hour_start === "2026-03-07T10:30:00.000Z");
+    expect(at1030).toBeDefined();
+    expect(at1030!.input_tokens).toBe(2000); // NOT 4000 (SUM on top of the carried row)
+  });
+
   it("should trigger one-time full rescan when upgrading from old cursors.json without knownFilePaths", async () => {
     // Scenario: existing cursors.json from pre-v1.6.0 lacks knownFilePaths.
     // First sync after upgrade should detect this and restart as full scan,

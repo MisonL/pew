@@ -265,6 +265,10 @@ function buildNotifyCommand(notifyPath: string, runtimePath: string): string[] {
 function isPewOwnedCommand(cmd: readonly string[], notifyPath: string): boolean {
   const findIndex = cmd.indexOf(notifyPath);
   if (findIndex === -1) return false;
+  // Both shapes must carry Pew's own source flag right after the script. A
+  // wrapper that reuses notify.cjs for another source is not the hook Pew
+  // installed, so uninstall must not delete it.
+  if (cmd[findIndex + 1] !== "--source=codex") return false;
   // New runtime shape: [runtime, notifyPath, --source=codex, ...]
   if (findIndex === 1) return true;
   // Legacy shape: [/usr/bin/env, node, notifyPath, --source=codex, ...]
@@ -496,7 +500,12 @@ function formatTomlStringArray(values: string[]): string {
 interface TomlArrayScan {
   /** Comment-stripped literal text, or null when the array never closes. */
   literal: string | null;
-  /** Last line of the block (where depth returns to 0), else startIndex. */
+  /**
+   * Last line of the block (where depth returns to 0). When the array never
+   * closes, this is the LAST line scanned (the end of the file), so a replace
+   * or removal consumes the broken block instead of leaving its continuation
+   * lines behind. Always >= startIndex.
+   */
   endIndex: number;
 }
 
@@ -544,7 +553,8 @@ function scanTomlArray(lines: string[], startIndex: number, rhs: string): TomlAr
     if (depth === 0) return { literal: chunks.join(" "), endIndex: i };
   }
 
-  return { literal: null, endIndex: startIndex };
+  // Unterminated array: the block runs to the end of the file.
+  return { literal: null, endIndex: Math.max(startIndex, lines.length - 1) };
 }
 
 function readTomlArrayLiteral(

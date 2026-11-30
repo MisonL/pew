@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { Button } from "@nocoo/basalt/components/button";
 import { ClipboardText } from "@nocoo/basalt/components/clipboard-text";
 import {
@@ -30,10 +30,15 @@ export function InviteDialog({
   inviteCode,
 }: InviteDialogProps) {
   const restoreFocus = useRestoreDialogFocus(open);
+  // Self-hosted instances are not pew.md; invite text must name this site.
+  const [origin, setOrigin] = useState("https://pew.md");
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
   const inviteMessage = `Join my team "${teamName}" on pew!
 
 How to join:
-1. Go to pew.md and sign in
+1. Go to ${origin} and sign in
 2. Navigate to Teams
 3. Click "Join Team"
 4. Enter invite code: ${inviteCode}`;

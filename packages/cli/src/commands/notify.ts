@@ -1,6 +1,7 @@
 import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isRetiredSource } from "../utils/retired-sources.js";
+import { isStateBusyError } from "../storage/state-lock.js";
 import { repairRetiredNotifyHandler } from "../notifier/notify-handler.js";
 import type { CoordinatorRunResult, Source, SyncCycleResult, SyncTrigger } from "@pew/core";
 import { executeSync, type SyncOptions } from "./sync.js";
@@ -94,6 +95,7 @@ export async function executeNotify(
         };
       } catch (err) {
         cycle.tokenSyncError = err instanceof Error ? err.message : String(err);
+        if (isStateBusyError(err)) cycle.stateBusy = true;
       }
 
       // Session sync
@@ -124,6 +126,7 @@ export async function executeNotify(
         };
       } catch (err) {
         cycle.sessionSyncError = err instanceof Error ? err.message : String(err);
+        if (isStateBusyError(err)) cycle.stateBusy = true;
       }
 
       return cycle;
@@ -151,7 +154,12 @@ export async function executeNotify(
     opts.delayFn ??
     ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   if (typeof opts.notBefore === "number") {
-    const delayMs = Math.max(0, opts.notBefore - nowFn());
+    // Bound the wait. notBefore comes from the de-bounce cooldown, and a
+    // clock jump (VM restore, NTP step) can make it absurdly far ahead.
+    // Waits beyond a day are treated as clock skew: sync now instead of
+    // parking a detached process for years.
+    const MAX_TRAILING_DELAY_MS = 24 * 60 * 60 * 1000;
+    const delayMs = Math.min(MAX_TRAILING_DELAY_MS, Math.max(0, opts.notBefore - nowFn()));
     await delayFn(delayMs);
   }
   await cleanupExpiredGates(opts.stateDir, nowFn());
@@ -250,8 +258,13 @@ function scheduleTrailingSync(
     } catch {
       // Trailing sync errors are non-fatal
     } finally {
+      // Release only a lock this process owns: if ours was reclaimed as stale
+      // and another process took it, an unconditional unlink deleted THEIR
+      // lock and let a third run start beside them.
       try {
-        await unlink(trailingLockPath);
+        if ((await readTrailingLockPid(trailingLockPath)) === process.pid) {
+          await unlink(trailingLockPath);
+        }
       } catch {
         // Cleanup failure is non-fatal
       }
@@ -316,9 +329,13 @@ async function tryAcquireTrailingLock(lockPath: string): Promise<boolean> {
 async function readTrailingLockPid(lockPath: string): Promise<number | null> {
   try {
     const content = await readFile(lockPath, "utf8");
-    const parsed = JSON.parse(content);
-    if (typeof parsed?.pid === "number") return parsed.pid;
-    return null;
+    const parsed = JSON.parse(content) as { pid?: unknown } | null;
+    // A positive integer, exactly as notifier/lockfile.ts demands. `pid: 0`
+    // passed the old `typeof === "number"` check, and `kill(0, 0)` signals
+    // the whole process group — it always succeeds, so the lock read as alive
+    // forever and this process never ran another trailing sync.
+    if (typeof parsed?.pid !== "number" || !Number.isSafeInteger(parsed.pid) || parsed.pid <= 0) return null;
+    return parsed.pid;
   } catch {
     return null;
   }

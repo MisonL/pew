@@ -660,7 +660,7 @@ SIGKILL——此时 trap 无法执行——归档也不可被其他用户读取�
 脚本会 `cd` 到自身所在目录，所以默认产物落在 **`deploy/selfhost/backup-YYYY-MM-DD.db`**，
 不是当前工作目录；**相对路径参数也按脚本目录解析**（`bash deploy/selfhost/backup.sh out.db`
 会写到 `deploy/selfhost/out.db`，不是调用方 cwd——非 `backup-*.db` 的命名不在 gitignore
-覆盖内，生产部署建议直接指定 `/var/backups/` 下的绝对路径）。默认产物已被 `.gitignore`
+覆盖内，生产部署建议直接指定 `$HOME/pew-backups/` 下的绝对路径）。默认产物已被 `.gitignore`
 覆盖，归档不会误入 git 历史。以 `-` 开头的输出路径会被拒绝（GNU 下 `dirname`/`mv` 会把它
 当选项，实测 `--help` 会静默丢档并 rc=0）。
 
@@ -873,7 +873,7 @@ docker compose up -d
 - E2E 相关（仅在跑本仓库质量门时有用）：`PEW_E2E_BINDINGS_TIMEOUT_MS` 控制
   本地 D1/KV 绑定进程的**启动**上限（默认 1800s，足够宽松，一般不需要设；
   2026-11-13 从 900s 上调）。自 2026-11-11 的 `26ffd208` 起 pre-push 不再跑
-  E2E 车道，该超时现在作用于 CI 的 api-e2e/browser-e2e job 与本地
+  E2E 车道，该超时现在作用于 CI quality 工作流的 L2/L3 步骤与本地
   `bun run verify` / `bun run test:e2e`。
   它只作用于启动：清理阶段的 disposal 上限独立固定为 30s，不受该变量影响，所以设一个很小的
   值不会缩短清理。超时是防挂死而不是性能指标；非整数或非正数会被忽略并回退默认值。

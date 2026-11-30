@@ -16,6 +16,12 @@ export interface TeamRow {
   created_at: string;
   logo_url: string | null;
   member_count: number;
+  /**
+   * The requesting user's role in this team (teams.listForUser). The UI uses
+   * it to tell "delete the team" from "leave the team" without waiting for the
+   * session's user id to resolve.
+   */
+  role?: string | null;
 }
 
 export interface TeamDetailRow {

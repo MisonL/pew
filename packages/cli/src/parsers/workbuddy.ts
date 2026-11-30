@@ -26,7 +26,11 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { isValidISODate, MAX_RECORD_TOKENS, MAX_STRING_LENGTH, type TokenDelta } from "@pew/core";
+// `@pew/core` is a type-only devDependency: the published CLI does not install
+// it, so a VALUE import breaks at ESM link time. Use the local mirror the rest
+// of the CLI uses (utils/ingest-contract.ts) for the runtime checks.
+import { isValidIsoInstant, MAX_RECORD_TOKENS, MAX_STRING_LENGTH } from "../utils/ingest-contract.js";
+import type { TokenDelta } from "@pew/core";
 import { inclusiveAccounting } from "../utils/accounting.js";
 import { jsonlCompleteBound } from "../utils/jsonl-offset.js";
 import { isAllZero, toNonNegInt } from "../utils/token-delta.js";
@@ -254,7 +258,7 @@ export async function parseWorkbuddyFile(opts: {
       // claimed: like zero-usage stubs, a row dropped here must not occupy the
       // messageId slot and permanently suppress a later corrected rewrite of
       // the same request.
-      if (!isValidISODate(iso)) continue;
+      if (!isValidIsoInstant(iso)) continue;
 
       const tokens = normalizeWorkbuddyUsage(raw);
       // The server rejects any token field over MAX_RECORD_TOKENS with a 400,

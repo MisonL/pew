@@ -345,6 +345,9 @@ describe("sessions RPC handlers", () => {
         fromDate: "2026-01-01T00:00:00Z",
         toDate: "2026-02-01T00:00:00Z",
       };
+      // Bounds are canonicalized to the stored form before binding.
+      const fromDate = "2026-01-01T00:00:00.000Z";
+      const toDate = "2026-02-01T00:00:00.000Z";
 
       await handleSessionsRpc({ ...base, limit: 1000 }, db);
       expect(String(db.prepare.mock.calls[0]?.[0])).toContain("LIMIT ?");
@@ -352,12 +355,12 @@ describe("sessions RPC handlers", () => {
       // sessions that start in the same second straddle the boundary and each
       // request can cut a different one. The id tie-break makes the cut stable.
       expect(String(db.prepare.mock.calls[0]?.[0])).toContain("ORDER BY sr.started_at DESC, sr.id DESC");
-      expect(db.bind).toHaveBeenCalledWith("u1", base.fromDate, base.toDate, 1000);
+      expect(db.bind).toHaveBeenCalledWith("u1", fromDate, toDate, 1000);
 
       db.prepare.mockClear();
       db.bind.mockClear();
       await handleSessionsRpc({ ...base, limit: 10_000_000 }, db);
-      expect(db.bind).toHaveBeenCalledWith("u1", base.fromDate, base.toDate, 5000);
+      expect(db.bind).toHaveBeenCalledWith("u1", fromDate, toDate, 5000);
     });
 
     it("omits LIMIT when no limit is asked for, so a window summary stays complete", async () => {
@@ -368,7 +371,7 @@ describe("sessions RPC handlers", () => {
       }, db);
 
       expect(String(db.prepare.mock.calls[0]?.[0])).not.toContain("LIMIT");
-      expect(db.bind).toHaveBeenCalledWith("u1", "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z");
+      expect(db.bind).toHaveBeenCalledWith("u1", "2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z");
     });
 
     it("clamps a non-positive or fractional limit instead of dropping to no limit", async () => {
@@ -379,18 +382,21 @@ describe("sessions RPC handlers", () => {
         fromDate: "2026-01-01T00:00:00Z",
         toDate: "2026-02-01T00:00:00Z",
       };
+      // Bounds are canonicalized to the stored form before binding.
+      const fromDate = "2026-01-01T00:00:00.000Z";
+      const toDate = "2026-02-01T00:00:00.000Z";
 
       // SQLite reads LIMIT -1 as "no limit". The old `> 0` guard sent every
       // negative value down the unbounded branch — a caller asking for fewer
       // rows received the whole history, past the 5000 cap.
       await handleSessionsRpc({ ...base, limit: -1 }, db);
       expect(String(db.prepare.mock.calls[0]?.[0])).toContain("LIMIT ?");
-      expect(db.bind).toHaveBeenCalledWith("u1", base.fromDate, base.toDate, 0);
+      expect(db.bind).toHaveBeenCalledWith("u1", fromDate, toDate, 0);
 
       db.prepare.mockClear();
       db.bind.mockClear();
       await handleSessionsRpc({ ...base, limit: 2.5 }, db);
-      expect(db.bind).toHaveBeenCalledWith("u1", base.fromDate, base.toDate, 2);
+      expect(db.bind).toHaveBeenCalledWith("u1", fromDate, toDate, 2);
     });
 
     it("should return 400 when required params missing", async () => {

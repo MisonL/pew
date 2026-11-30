@@ -98,7 +98,8 @@ describe("loadPricingMap", () => {
     expect(map.prefixes).toEqual(DEFAULT_PREFIX_PRICES);
     expect(map.sourceDefaults).toEqual(DEFAULT_SOURCE_DEFAULTS);
     expect(consoleErrorSpy).toHaveBeenCalledWith(
-      "loadPricingMap: dynamic pricing unavailable",
+      "loadPricingMap: dynamic pricing unavailable:",
+      expect.objectContaining({ message: "worker-read down" }),
     );
   });
 

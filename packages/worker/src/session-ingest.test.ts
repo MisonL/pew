@@ -40,7 +40,7 @@ function createMockEnv(): Env {
   return {
     DB: {
       prepare: vi.fn().mockReturnValue({
-        bind: vi.fn().mockReturnValue({}),
+        bind: vi.fn().mockReturnValue({ all: vi.fn().mockResolvedValue({ results: [] }) }),
       }),
       batch: vi.fn().mockResolvedValue([]),
     } as unknown as D1Database,
@@ -94,6 +94,60 @@ describe("Worker session ingest endpoint", () => {
       const res = await worker.fetch(makeRequest("/ingest/sessions", { userId: "u1", records: [record] }), env);
       expect(res.status).toBe(200);
       expect((await json(res)).ingested).toBe(1);
+    });
+
+    it("names a session key another source already owns instead of losing the update", async () => {
+      // The upsert guard (excluded.source = session_records.source) refuses the
+      // write, but D1 still reports the batch as successful. The receipt must
+      // name the key or the CLI counts it applied, advances and compacts.
+      const upsertStmt = { bind: vi.fn() };
+      upsertStmt.bind.mockReturnValue(upsertStmt);
+      const selectStmt = {
+        bind: vi.fn().mockReturnValue({
+          all: vi.fn().mockResolvedValue({
+            results: [{ session_key: "claude-code:abc123", source: "opencode" }],
+          }),
+        }),
+      };
+      (env.DB.prepare as ReturnType<typeof vi.fn>).mockImplementation((sql: string) =>
+        sql.trimStart().startsWith("SELECT") ? selectStmt : upsertStmt,
+      );
+
+      const res = await worker.fetch(
+        makeRequest("/ingest/sessions", { userId: "u1", records: [VALID_SESSION_RECORD] }),
+        env,
+      );
+
+      expect(res.status).toBe(200);
+      const body = await json(res);
+      expect(body.ingested).toBe(0);
+      expect(body.refused_session_keys).toEqual(["claude-code:abc123"]);
+      expect(env.DB.batch).not.toHaveBeenCalled();
+    });
+
+    it("applies a session key when the stored source matches", async () => {
+      const upsertStmt = { bind: vi.fn() };
+      upsertStmt.bind.mockReturnValue(upsertStmt);
+      const selectStmt = {
+        bind: vi.fn().mockReturnValue({
+          all: vi.fn().mockResolvedValue({
+            results: [{ session_key: "claude-code:abc123", source: "claude-code" }],
+          }),
+        }),
+      };
+      (env.DB.prepare as ReturnType<typeof vi.fn>).mockImplementation((sql: string) =>
+        sql.trimStart().startsWith("SELECT") ? selectStmt : upsertStmt,
+      );
+
+      const res = await worker.fetch(
+        makeRequest("/ingest/sessions", { userId: "u1", records: [VALID_SESSION_RECORD] }),
+        env,
+      );
+
+      const body = await json(res);
+      expect(body.ingested).toBe(1);
+      expect(body.refused_session_keys).toBeUndefined();
+      expect(env.DB.batch).toHaveBeenCalledTimes(1);
     });
 
     it("should handle POST /ingest/sessions", async () => {
@@ -323,7 +377,14 @@ describe("Worker session ingest endpoint", () => {
       const res = await worker.fetch(req, env);
 
       expect(res.status).toBe(200);
-      expect(env.DB.prepare).toHaveBeenCalledTimes(3);
+      // Three upserts plus the one ownership SELECT that names cross-source
+      // conflicts in the receipt.
+      expect(env.DB.prepare).toHaveBeenCalledTimes(4);
+      expect(
+        (env.DB.prepare as ReturnType<typeof vi.fn>).mock.calls.filter(([sql]) =>
+          String(sql).trimStart().startsWith("SELECT"),
+        ),
+      ).toHaveLength(1);
 
       const batchArgs = (env.DB.batch as ReturnType<typeof vi.fn>).mock
         .calls[0]!;

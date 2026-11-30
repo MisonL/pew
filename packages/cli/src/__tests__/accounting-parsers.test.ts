@@ -131,6 +131,19 @@ describe("cache extraction leaves the original accounting untouched", () => {
     expect(included.accounting?.reported_costs[0]).toMatchObject({ units: "0", kind: "included", status: "complete" });
   });
 
+  it("accounts a Hermes session with a NULL started_at at the epoch, not at nowhere", () => {
+    // The session-level delta path lands a NULL/NaN started_at at the epoch
+    // (round 63). The accounting companion used to skip the row entirely, so
+    // the token side counted a bucket the detail ledger never held and every
+    // reconcile answer for it was a permanent base_mismatch.
+    const session = { id: "s-null", model: "auto", input_tokens: 100, cache_read_tokens: 0, cache_write_tokens: 0,
+      output_tokens: 40, reasoning_tokens: 0, started_at: null, cost_status: "unknown", cost_source: "none", actual_cost_usd: 0 };
+    const [d] = hermesAccountingSnapshots([session], []);
+    expect(d).toBeDefined();
+    expect(new Date(d.timestamp).toISOString()).toBe("1970-01-01T00:00:00.000Z");
+    expect(d.tokens.inputTokens).toBe(100);
+  });
+
   it("validates bad provider counts independently of the legacy normalizer", () => {
     const raw = { prompt_tokens: 100, cached_prompt_tokens: 120, completion_tokens: 3, reasoning_tokens: 9 };
     const group = inclusiveAccounting(normalizeGrokUsage(raw), { input: 100, read: 120, write: null, output: 3, reasoning: 9 }, { origin: "grok:inference", model: "grok-4.6" });

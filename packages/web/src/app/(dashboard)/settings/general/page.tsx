@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
 import useSWR from "swr";
 import { fetcher } from "@/lib/fetcher";
@@ -34,6 +34,11 @@ interface UserSettings {
   is_public: boolean;
 }
 
+function sameSettings(a: UserSettings | null, b: UserSettings | null): boolean {
+  if (!a || !b) return a === b;
+  return a.nickname === b.nickname && a.slug === b.slug && a.is_public === b.is_public;
+}
+
 // ---------------------------------------------------------------------------
 // Settings Page
 // ---------------------------------------------------------------------------
@@ -60,9 +65,12 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<MessageBannerMsg | null>(null);
 
-  // Sync SWR data to local form state once per arrival (render-time update pattern).
+  // Sync SWR data to local form state once per arrival (render-time update
+  // pattern). A revalidation (reconnect, a mutation elsewhere) hands back a
+  // NEW object with the same values; refilling the form on object identity did
+  // that mid-edit and wiped typing the user had not saved. Compare content.
   const [syncedSettings, setSyncedSettings] = useState<UserSettings | null>(null);
-  if (settingsData && settingsData !== syncedSettings) {
+  if (settingsData && !sameSettings(settingsData, syncedSettings)) {
     setSyncedSettings(settingsData);
     setSettings(settingsData);
     setNickname(settingsData.nickname ?? "");
@@ -81,7 +89,15 @@ export default function SettingsPage() {
   const userId = session?.user?.id;
 
   const profileIdentifier = slug || userId;
-  const profileUrl = profileIdentifier ? `https://pew.md/u/${profileIdentifier}` : null;
+  // Self-hosted instances live on other hosts; the profile link and the
+  // clipboard text must point at this deployment, not the SaaS domain. Read it
+  // in an effect so server and first client render agree.
+  const [origin, setOrigin] = useState<string | null>(null);
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
+  const profileUrl = profileIdentifier && origin ? `${origin}/u/${profileIdentifier}` : null;
+  const profileHostPrefix = origin ? `${origin.replace(/^https?:\/\//, "")}/u/` : "pew.md/u/";
 
   // ---------------------------------------------------------------------------
   // Save settings
@@ -116,11 +132,21 @@ export default function SettingsPage() {
       });
 
       if (res.ok) {
-        const data = await res.json();
-        setSettings(data);
-        setSyncedSettings(data);
-        setIsPublic(data.is_public ?? false);
-        void mutateSettings(data, { revalidate: false });
+        const data = (await res.json()) as Partial<UserSettings> | null;
+        // Reflect what the server actually stored (it trims the nickname),
+        // so the form does not keep a stale "  Bob  " that differs from
+        // `settings` forever and re-submits on every save.
+        const saved: UserSettings = {
+          nickname: data?.nickname ?? null,
+          slug: data?.slug ?? null,
+          is_public: data?.is_public ?? false,
+        };
+        setSettings(saved);
+        setSyncedSettings(saved);
+        setNickname(saved.nickname ?? "");
+        setSlug(saved.slug ?? "");
+        setIsPublic(saved.is_public);
+        void mutateSettings(saved, { revalidate: false });
         setSaveMessage({ type: "success", text: "Settings saved." });
       } else {
         const data = await res.json().catch(() => ({}));
@@ -242,7 +268,7 @@ export default function SettingsPage() {
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="slug">Profile URL</Label>
             <InputGroup>
-              <InputGroup.Addon>pew.md/u/</InputGroup.Addon>
+              <InputGroup.Addon>{profileHostPrefix}</InputGroup.Addon>
               <InputGroup.Input
                 id="slug"
                 value={slug}

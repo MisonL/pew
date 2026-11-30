@@ -18,6 +18,15 @@ const UNREADABLE_RECHECK_MS = 100;
 const BUSY_MESSAGE =
   "Pew state is busy; retry after the active operation finishes. After a crash, verify the owner stopped before removing state.lock.";
 
+/**
+ * True for the fail-closed "state lock is held" error. Callers that consume a
+ * pending trigger before running (the notify coordinator) use this to tell a
+ * busy skip — no work done, trigger must stay pending — from a real failure.
+ */
+export function isStateBusyError(err: unknown): boolean {
+  return err instanceof Error && err.message === BUSY_MESSAGE;
+}
+
 /** Test seam: the recheck delay is the only timing this module owns. */
 export interface StateLockDeps {
   sleep?: (ms: number) => Promise<void>;

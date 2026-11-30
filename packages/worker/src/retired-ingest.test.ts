@@ -54,9 +54,9 @@ describe("Worker retired source defense", () => {
     const e = env();
     const response = await worker.fetch(request(path, [{ source: "zcode", private: "PRIVATE" }, active]), e);
     expect(await response.json()).toEqual({ ingested: 1, ignored: 1 });
-    // Evidence records are device-tagged, so the receipt adds one read for the
-    // revocation set; sessions stay at the single upsert statement.
-    expect(e.DB.prepare).toHaveBeenCalledTimes(path === "/ingest/evidence" ? 2 : 1);
+    // Both routes add one read to their upsert: the revocation set for
+    // device-tagged evidence, the session-key ownership lookup for sessions.
+    expect(e.DB.prepare).toHaveBeenCalledTimes(2);
     const [statements] = (e.DB.batch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]!;
     expect(statements).toHaveLength(path === "/ingest/evidence" ? 2 : 1);
   });

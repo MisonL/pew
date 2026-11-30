@@ -444,8 +444,10 @@ export default function AdminInvitesPage() {
       {/* Table */}
       {!loading && (
         // Failed load ≠ no codes: "No invite codes yet. / Generate some"
-        // rendered beside the failure banner (see teams/page guard).
-        error !== null ? null :
+        // rendered beside the failure banner (see teams/page guard). A failed
+        // REVALIDATION keeps the last good rows under the banner instead of
+        // blanking a page the admin is acting on.
+        error !== null && rows.length === 0 ? null :
         filteredRows.length === 0 ? (
             <Empty
               title={

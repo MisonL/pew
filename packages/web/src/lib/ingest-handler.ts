@@ -298,8 +298,15 @@ export function createIngestHandler<T>(
         }
         return NextResponse.json({ ...receipt as Record<string, unknown>, ...(ignored ? { ignored } : {}) });
       }
-    } catch {
-      console.error(`Failed to ingest ${entityName}`);
+    } catch (err) {
+      // The forwarded request's failure (timeout, connection reset, DNS) used
+      // to vanish: only the generic line was logged and the cause was lost.
+      // Log the failure CLASS only — the caught error carries the upstream
+      // response body in its message, and bodies must never reach logs.
+      const detail = err instanceof Error
+        ? `${err.name}${(err as NodeJS.ErrnoException).code ? ` (${(err as NodeJS.ErrnoException).code})` : ""}`
+        : typeof err;
+      console.error(`Failed to ingest ${entityName}: ${detail}`);
       return NextResponse.json(
         { error: `Failed to ingest ${entityName}` },
         { status: 500 },

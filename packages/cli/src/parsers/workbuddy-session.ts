@@ -18,7 +18,11 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { isValidISODate, MAX_RECORD_MESSAGES, MAX_SESSION_DURATION_SECONDS, MAX_STRING_LENGTH, type SessionSnapshot, type Source } from "@pew/core";
+// Value imports must not come from @pew/core (type-only devDependency in the
+// published CLI); the local mirror provides the same bounds.
+import { isValidIsoInstant, MAX_RECORD_MESSAGES, MAX_STRING_LENGTH } from "../utils/ingest-contract.js";
+import { MAX_SESSION_DURATION_SECONDS } from "../utils/session-time.js";
+import type { SessionSnapshot, Source } from "@pew/core";
 import { hashProjectRef } from "../utils/hash-project-ref.js";
 import { isRepresentableEpochMs } from "../utils/time.js";
 
@@ -177,7 +181,7 @@ export async function collectWorkbuddySessions(
             ? Date.parse(obj.timestamp)
             : Number.NaN;
       const ms =
-        Number.isFinite(rawMs) && isValidISODate(new Date(rawMs).toISOString())
+        Number.isFinite(rawMs) && isValidIsoInstant(new Date(rawMs).toISOString())
           ? rawMs
           : Number.NaN;
       if (Number.isFinite(ms)) {

@@ -16,6 +16,7 @@ import { resolveUser } from "@/lib/auth-helpers";
 import { jsonResponse } from "@/lib/json-response";
 import { getDbRead } from "@/lib/db";
 import { dateParamToIso, isBareDate, isDateParam, isInvertedRange } from "@/lib/date-params";
+import { checkAuthenticatedReadRateLimit } from "@/lib/rate-limit";
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -34,6 +35,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const userId = authResult.userId;
+
+  const rateLimited = checkAuthenticatedReadRateLimit(userId);
+  if (rateLimited) return rateLimited;
 
   // 2. Parse query params
   const url = new URL(request.url);

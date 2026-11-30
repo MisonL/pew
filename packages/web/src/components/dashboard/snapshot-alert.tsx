@@ -13,11 +13,15 @@ import {
 import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { useAdmin } from "@/hooks/use-admin";
+import { useRestoreDialogFocus } from "@/lib/restore-dialog-focus";
 import { useSeasons, type SeasonListItem } from "@/hooks/use-seasons";
 
 function SnapshotAlertInner() {
   const { data, loading, error } = useSeasons({ status: "ended" });
   const [dismissed, setDismissed] = useState(false);
+  // The alert opens itself, so it has no trigger for Radix to return focus to;
+  // dismissing unmounts the dialog and focus would fall to <body>.
+  const restoreFocus = useRestoreDialogFocus(true);
 
   // A failed seasons request renders nothing, which is what "no season is
   // awaiting a snapshot" looks like. Admins missed pending snapshots this way;
@@ -48,7 +52,7 @@ function SnapshotAlertInner() {
         if (!open) setDismissed(true);
       }}
     >
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={restoreFocus}>
         <DialogHeader>
           <div className="flex items-center gap-2">
             <div className="flex size-8 items-center justify-center rounded-lg bg-basalt-warning-tint">

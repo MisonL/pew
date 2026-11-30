@@ -92,6 +92,10 @@ describe("GET /api/admin/seasons", () => {
     expect(json.seasons).toHaveLength(1);
     expect(json.seasons[0].status).toBe("upcoming");
     expect(json.seasons[0].team_count).toBe(3);
+    // The admin page renders the snapshot button state from this flag; losing
+    // it made "Generate snapshot" look one-shot beside an INSERT OR REPLACE
+    // route that can be re-run.
+    expect(json.seasons[0].has_snapshot).toBe(false);
   });
 
   it("should reject non-admin users", async () => {

@@ -330,12 +330,21 @@ async function handleCheckSharedSeason(
   // registered team after the season locked was never a participant, and one
   // who left still was. Live membership also let anyone who joins any
   // registered team claim the same-season relationship retroactively.
+  // Unsettled seasons do not count. Members are added to the frozen roster
+  // at registration, and a REGISTERED team's roster may still change until
+  // the season starts: without this, a user could register with a team, read
+  // every co-member's private profile, and withdraw. Only a season that has
+  // begun (start <= now < end + 1 minute, the same window the leaderboard
+  // uses) makes the relationship real.
   const row = await db
     .prepare(
       `SELECT stm1.season_id
        FROM season_team_members stm1
        JOIN season_team_members stm2 ON stm1.season_id = stm2.season_id
+       JOIN seasons s ON s.id = stm1.season_id
        WHERE stm1.user_id = ? AND stm2.user_id = ?
+         AND datetime(s.start_date) <= datetime('now')
+         AND datetime(s.end_date, '+1 minute') > datetime('now')
        LIMIT 1`,
     )
     .bind(req.userId1, req.userId2)

@@ -49,6 +49,7 @@ async function handleListUserTeams(
   const results = await db
     .prepare(
       `SELECT t.id, t.name, t.slug, t.invite_code, t.created_by, t.created_at, t.logo_url,
+              tm.role AS role,
               (SELECT COUNT(*) FROM team_members WHERE team_id = t.id) AS member_count
        FROM teams t
        JOIN team_members tm ON tm.team_id = t.id

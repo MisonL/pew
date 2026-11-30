@@ -357,31 +357,59 @@ async function handleSessionIngest(body: unknown, env: Env): Promise<Response> {
   }
 
   const { userId, records, ignored } = validation;
-  const counts = { ingested: records.length, ...(ignored ? { ignored } : {}) };
-  if (records.length === 0) return Response.json(counts);
+  if (records.length === 0) {
+    return Response.json({ ingested: 0, ...(ignored ? { ignored } : {}) });
+  }
 
   try {
-    const stmts = records.map((r) =>
-      env.DB.prepare(SESSION_UPSERT_SQL).bind(
-        userId,
-        r.session_key,
-        r.source,
-        r.kind,
-        r.started_at,
-        r.last_message_at,
-        r.duration_seconds,
-        r.user_messages,
-        r.assistant_messages,
-        r.total_messages,
-        r.project_ref,
-        r.model,
-        r.snapshot_at,
-      ),
-    );
+    // The upsert's `excluded.source = session_records.source` guard refuses a
+    // key another source already owns, and D1 reports that as a successful
+    // batch. Without naming those records, the CLI would count them as
+    // applied, advance its cursor and compact the snapshot away — the update
+    // would be lost for good. Name them so the CLI keeps exactly those keys
+    // pending, the same contract the token endpoint uses for dropped devices.
+    const keys = [...new Set(records.map((r) => r.session_key))];
+    const placeholders = keys.map(() => "?").join(", ");
+    const existing = await env.DB.prepare(
+      `SELECT session_key, source FROM session_records WHERE user_id = ? AND session_key IN (${placeholders})`,
+    )
+      .bind(userId, ...keys)
+      .all<{ session_key: string; source: string }>();
+    const sourceByKey = new Map((existing.results ?? []).map((row) => [row.session_key, row.source]));
+    const recordByKey = new Map(records.map((r) => [r.session_key, r]));
+    const refusedKeys = keys.filter((key) => {
+      const owner = sourceByKey.get(key);
+      return owner !== undefined && recordByKey.get(key)?.source !== owner;
+    });
+    const refused = new Set(refusedKeys);
+    const toApply = records.filter((r) => !refused.has(r.session_key));
 
-    await env.DB.batch(stmts);
+    if (toApply.length > 0) {
+      const stmts = toApply.map((r) =>
+        env.DB.prepare(SESSION_UPSERT_SQL).bind(
+          userId,
+          r.session_key,
+          r.source,
+          r.kind,
+          r.started_at,
+          r.last_message_at,
+          r.duration_seconds,
+          r.user_messages,
+          r.assistant_messages,
+          r.total_messages,
+          r.project_ref,
+          r.model,
+          r.snapshot_at,
+        ),
+      );
+      await env.DB.batch(stmts);
+    }
 
-    return Response.json(counts);
+    return Response.json({
+      ingested: toApply.length,
+      ...(refusedKeys.length > 0 ? { refused_session_keys: refusedKeys } : {}),
+      ...(ignored ? { ignored } : {}),
+    });
   } catch (err) {
     console.error(err);
     return Response.json({ error: "Internal server error" }, { status: 500 });

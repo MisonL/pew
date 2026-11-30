@@ -269,6 +269,45 @@ describe("autoRegisterTeamsForSeason", () => {
     expect(teamDelete![1]).toEqual([regId]);
   });
 
+  it("reports residue when both compensating deletes keep failing", async () => {
+    // A failed batch is bad; a failed batch whose cleanup also fails leaves a
+    // UNIQUE(season_id, user_id) seat that blocks the member's next
+    // registration forever. That state must reach the admin as `residue`, not
+    // as an ordinary "check those teams" failure.
+    mockDbRead.getSeasonById.mockResolvedValueOnce(mockUpcomingSeason());
+    mockDbRead.getTeamOwner.mockResolvedValueOnce("owner-1");
+    mockDbRead.listAutoRegisterTeams.mockResolvedValueOnce([{ id: "team-1", created_by: "owner-1" }]);
+    mockDbRead.getTeamMemberUserIds.mockResolvedValueOnce(["u1"]);
+    mockDbWrite.batch.mockRejectedValueOnce(new Error("D1 batch failed"));
+    mockDbWrite.execute
+      .mockRejectedValueOnce(new Error("delete seats failed"))
+      .mockRejectedValueOnce(new Error("delete seats failed again"))
+      .mockRejectedValueOnce(new Error("delete team failed"))
+      .mockRejectedValueOnce(new Error("delete team failed again"));
+
+    const result = await autoRegisterTeamsForSeason(mockDbRead, mockDbWrite, "season-1");
+
+    expect(result.failed).toBe(1);
+    expect(result.residue).toBe(1);
+  });
+
+  it("retries a failed compensating delete once before calling it residue", async () => {
+    mockDbRead.getSeasonById.mockResolvedValueOnce(mockUpcomingSeason());
+    mockDbRead.getTeamOwner.mockResolvedValueOnce("owner-1");
+    mockDbRead.listAutoRegisterTeams.mockResolvedValueOnce([{ id: "team-1", created_by: "owner-1" }]);
+    mockDbRead.getTeamMemberUserIds.mockResolvedValueOnce(["u1"]);
+    mockDbWrite.batch.mockRejectedValueOnce(new Error("D1 batch failed"));
+    mockDbWrite.execute
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValueOnce(undefined)  // seats delete retry succeeds
+      .mockResolvedValueOnce(undefined); // team delete succeeds first try
+
+    const result = await autoRegisterTeamsForSeason(mockDbRead, mockDbWrite, "season-1");
+
+    expect(result.failed).toBe(1);
+    expect(result.residue).toBe(0);
+  });
+
   it("rolls back an empty-roster team without emitting invalid IN () SQL", async () => {
     // A team with no members produces no seat inserts; the rollback must skip
     // the seats delete entirely. `DELETE ... WHERE id IN ()` is a syntax

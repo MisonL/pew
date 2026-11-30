@@ -7,7 +7,7 @@
 import type { D1Database, KVNamespace } from "@cloudflare/workers-types";
 import type { LeaderboardFilters } from "@pew/core";
 import { getLeaderboardRevision, getLeaderboardSnapshot } from "../leaderboard-snapshot";
-import { isValidOptionalFilter, isWindowDate } from "./filters";
+import { isValidOptionalFilter, isWindowDate, normalizeWindowDate } from "./filters";
 import type { LeaderboardRpcRequest } from "./leaderboard-types";
 export type * from "./leaderboard-types";
 
@@ -38,7 +38,11 @@ function extractFilters(request: Record<string, unknown>): LeaderboardFilters | 
     !isValidOptionalFilter(picked.model)
   ) return null;
   const filters: LeaderboardFilters = {};
-  if (picked.fromDate !== undefined) filters.fromDate = picked.fromDate as string;
+  // Canonical ISO, so a bare `YYYY-MM-DD` start-of-day bound compares as a
+  // real instant instead of a shorter prefix string against hour_start.
+  if (picked.fromDate !== undefined) {
+    filters.fromDate = normalizeWindowDate(picked.fromDate) as string;
+  }
   for (const key of ["teamId", "orgId", "source", "model"] as const) {
     const value = picked[key];
     // Empty strings would enter the cache key and the WHERE clause as a

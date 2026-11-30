@@ -39,7 +39,7 @@ import { spawn } from "node:child_process";
 export default function (pi: ExtensionAPI) {
   pi.on("session_shutdown", async () => {
     try {
-      const child = spawn("node", [${JSON.stringify(notifyPath)}, "--source=pi"], {
+      const child = spawn(process.execPath, [${JSON.stringify(notifyPath)}, "--source=pi"], {
         detached: true,
         stdio: "ignore",
       });

@@ -140,7 +140,7 @@ export const TEAM_JOIN_RATE_LIMIT: RateLimitConfig = {
   windowSeconds: 60,
 };
 
-/** Rate limit for auth code generation: 10 per hour per IP */
+/** Rate limit for auth code generation: 10 per hour per signed-in user */
 export const AUTH_CODE_GENERATE_RATE_LIMIT: RateLimitConfig = {
   maxRequests: 10,
   windowSeconds: 3600, // 1 hour
@@ -165,7 +165,7 @@ export const AUTH_VERIFY_INVITE_RATE_LIMIT: RateLimitConfig = {
   windowSeconds: 60,
 };
 
-/** Rate limit for CLI auth callback: 10 per hour per IP */
+/** Rate limit for CLI auth callback: 10 per hour per signed-in user (skipped for the E2E warmup probe) */
 export const AUTH_CLI_RATE_LIMIT: RateLimitConfig = {
   maxRequests: 10,
   windowSeconds: 3600, // 1 hour
@@ -418,3 +418,33 @@ class RqliteRateLimiter {
 }
 
 export const rqliteRateLimiter = new RqliteRateLimiter();
+
+/**
+ * Authenticated bulk reads (`/api/usage`, `/api/usage/by-device`,
+ * `/api/sessions`). Their responses run from megabytes to a hundred, and the
+ * public reads beside them are all rate-limited; these were not. Keyed by
+ * USER, not IP: the caller is signed in, a Bearer CLI key can live for months,
+ * and one office behind a NAT must not spend another user's budget. High
+ * enough that normal page loads and the browser suite never touch it — the
+ * limit is here for a leaked or looping credential, not for browsing.
+ */
+export const AUTHENTICATED_READ_RATE_LIMIT: RateLimitConfig = {
+  maxRequests: 600,
+  windowSeconds: 60,
+};
+
+/**
+ * Apply {@link AUTHENTICATED_READ_RATE_LIMIT} to the signed-in user and
+ * return a 429 response when the budget is spent, or null to proceed.
+ *
+ * Runs AFTER authentication on purpose: the key is the user id, so an
+ * anonymous flood is answered (and limited) by the auth path itself.
+ */
+export function checkAuthenticatedReadRateLimit(userId: string): Response | null {
+  const result = inMemoryRateLimiter.check(`read:user:${userId}`, AUTHENTICATED_READ_RATE_LIMIT);
+  if (result.allowed) return null;
+  return Response.json(
+    { error: "Too many requests. Please try again later." },
+    { status: 429, headers: { "Retry-After": String(result.retryAfter) } },
+  );
+}

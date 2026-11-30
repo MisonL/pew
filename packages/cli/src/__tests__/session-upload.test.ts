@@ -416,6 +416,63 @@ describe("executeSessionUpload", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("keeps a server-refused session key pending instead of compacting it away", async () => {
+    const config = new ConfigManager(dir);
+    await config.save({ token: "pk_refused" });
+    const queue = new SessionQueue(dir);
+    await queue.appendBatch([makeSessionRecord({ session_key: "claude-code|aaa" })]);
+
+    const { fetchFn } = createMockFetch([
+      { status: 200, body: { ingested: 0, refused_session_keys: ["claude-code|aaa"] } },
+    ]);
+    const result = await executeSessionUpload({ stateDir: dir, apiUrl: DEFAULT_HOST, fetch: fetchFn });
+
+    expect(result.success).toBe(true);
+    expect(result.refused).toBe(1);
+    expect(result.warning).toContain("already owned by a different source");
+    // The key stays pending and the ledger keeps its snapshot: compaction
+    // behind the cursor would delete the only copy.
+    expect(await queue.loadDirtyKeys()).toEqual(["claude-code|aaa"]);
+    expect(await readFile(join(dir, "session-queue.jsonl"), "utf8")).toContain("claude-code|aaa");
+
+    // The next run retries exactly the refused key.
+    const { fetchFn: f2, calls } = createMockFetch([{ status: 200, body: { ingested: 1 } }]);
+    const second = await executeSessionUpload({ stateDir: dir, apiUrl: DEFAULT_HOST, fetch: f2 });
+    expect(second.success).toBe(true);
+    expect(second.uploaded).toBe(1);
+    const body = JSON.parse(calls[0]!.init.body as string);
+    expect(body).toHaveLength(1);
+    expect(body[0].session_key).toBe("claude-code|aaa");
+  });
+
+  it("fails a batch the server acknowledges without an ingested count", async () => {
+    const config = new ConfigManager(dir);
+    await config.save({ token: "pk_ack" });
+    const queue = new SessionQueue(dir);
+    await queue.appendBatch([makeSessionRecord({ session_key: "claude-code|bbb" })]);
+
+    const { fetchFn } = createMockFetch([{ status: 200, body: {} }]);
+    const result = await executeSessionUpload({ stateDir: dir, apiUrl: DEFAULT_HOST, fetch: fetchFn });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("did not acknowledge");
+  });
+
+  it("fails when the receipt refuses a session key the batch did not carry", async () => {
+    const config = new ConfigManager(dir);
+    await config.save({ token: "pk_ghost" });
+    const queue = new SessionQueue(dir);
+    await queue.appendBatch([makeSessionRecord({ session_key: "claude-code|ccc" })]);
+
+    const { fetchFn } = createMockFetch([
+      { status: 200, body: { ingested: 1, refused_session_keys: ["claude-code|ghost"] } },
+    ]);
+    const result = await executeSessionUpload({ stateDir: dir, apiUrl: DEFAULT_HOST, fetch: fetchFn });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("did not carry");
+  });
+
   it("keeps the ledger intact when the drain fails part-way", async () => {
     const config = new ConfigManager(dir);
     await config.save({ token: "pk_failure" });
