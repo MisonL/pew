@@ -1,7 +1,8 @@
 # Image for every deploy/selfhost service that runs TS via bun (migrate,
 # d1-http, read, ingest, scheduler). The repo-root Dockerfile's runner stage
-# cannot run them: it is a node:22-slim Next.js standalone image with no bun,
-# no deploy/, no package sources and no migrations.
+# cannot run them: it is a node:${NODE_VERSION}-slim Next.js standalone image
+# (26.x, see the repo-root Dockerfile) with no bun, no deploy/, no package
+# sources and no migrations.
 #
 # This is NOT the image for `web` — web is a Next.js standalone build and uses
 # the repo-root Dockerfile (see compose: web's build points at ./Dockerfile).

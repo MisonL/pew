@@ -28,6 +28,9 @@ RUN bun install --frozen-lockfile
 # --- Build ---
 FROM base AS builder
 WORKDIR /app
+# `next build` phones home unless this is set; the runner stage sets it, the
+# builder did not, so every image build sent a telemetry ping.
+ENV NEXT_TELEMETRY_DISABLED=1
 
 # Real Node.js is required for `next build` on linux/amd64. Bun's runtime
 # resolver cannot load sharp's @img/sharp-linux-x64 native binding from inside

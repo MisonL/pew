@@ -84,8 +84,17 @@ export function fixStandaloneSwcHelpers(opts?: {
   const fixed: string[] = [];
   for (const dest of dests) {
     const version = versionFromHelpersPath(dest);
-    const src =
-      sources.find((s) => versionFromHelpersPath(s) === version) ?? sources[0];
+    const src = sources.find((s) => versionFromHelpersPath(s) === version);
+    if (!src) {
+      // Copying some other version's helpers "usually works" and then breaks
+      // in ways nobody can attribute: the standalone bundle must carry the
+      // exact @swc/helpers it was compiled against.
+      throw new Error(
+        `fix-standalone-swc-helpers: no @swc/helpers@${version ?? "?"} under node_modules/.bun for the standalone copy (have: ${sources
+          .map((s) => versionFromHelpersPath(s) ?? "?")
+          .join(", ")})`,
+      );
+    }
     copyFullSwcHelpers(src, dest);
 
     const probe = join(dest, "esm", "_interop_require_default.js");
