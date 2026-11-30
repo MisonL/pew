@@ -572,6 +572,13 @@ export interface SyncCycleResult {
   };
   /** Error from session sync phase, if it failed */
   sessionSyncError?: string;
+  /**
+   * True when at least one phase was skipped because another Pew process held
+   * state.lock. The cycle performed no work, so the trigger that started it
+   * must stay pending: the coordinator re-appends the signal instead of
+   * treating the truncated one as consumed.
+   */
+  stateBusy?: boolean;
 }
 
 /** Persisted to ~/.config/pew/runs/<runId>.json */

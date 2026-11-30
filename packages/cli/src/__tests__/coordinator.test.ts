@@ -161,6 +161,31 @@ describe("coordinatedSync", () => {
     expect(result.degradedToUnlocked).toBe(false);
   });
 
+  it("restores the pending trigger when the cycle was skipped because state is busy", async () => {
+    // A hand-run `pew sync` holds state.lock, so this cycle does no work. The
+    // coordinator already consumed the signal before running; if the trigger
+    // is not put back, the notification is lost and nothing retries until an
+    // unrelated tool session fires another hook.
+    const fake = createFakeFs({ lockContent: null, signalSize: 1 });
+    const executeSyncFn = vi.fn(async (): Promise<SyncCycleResult> => ({ stateBusy: true }));
+
+    const result = await coordinatedSync(createTrigger(), {
+      stateDir: "/tmp/pew",
+      executeSyncFn,
+      fs: fake.fs,
+      process: createFakeProcess(),
+      now: () => Date.parse("2026-03-09T10:00:00.000Z"),
+    });
+
+    expect(executeSyncFn).toHaveBeenCalledTimes(1);
+    expect(result.skippedSync).toBe(true);
+    expect(result.skippedReason).toBe("state-lock-busy");
+    // The fake counts the run-log write into signalSize, so assert on the
+    // append that restores the consumed trigger.
+    expect(fake.state.appendCalls).toBe(1);
+    expect(extractRunLog(fake.fs)?.status).toBe("skipped");
+  });
+
   it("fails closed when the lock it just created was replaced before use", async () => {
     // acquireLock writes the owner record after its O_EXCL create, so a
     // reclaimer can replace the file inside that window. Running the sync

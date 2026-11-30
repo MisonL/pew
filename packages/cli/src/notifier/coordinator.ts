@@ -278,7 +278,12 @@ async function runLockedCycles({
 }): Promise<
   Pick<
     CoordinatorRunResult,
-    "hadFollowUp" | "followUpCount" | "skippedSync" | "cycles" | "error"
+    | "hadFollowUp"
+    | "followUpCount"
+    | "skippedSync"
+    | "skippedReason"
+    | "cycles"
+    | "error"
   >
 > {
   let hadFollowUp = false;
@@ -287,14 +292,34 @@ async function runLockedCycles({
   const cycles: SyncCycleResult[] = [];
 
   while (true) {
+    // The trigger is consumed up front so signals arriving during the cycle
+    // read as follow-ups. If the cycle was skipped because another process
+    // held state.lock, no work happened — put the trigger back, or the
+    // notification that started this run is lost until the next one.
     await truncateSignal(stateDir, fs);
 
+    let stateBusy = false;
     try {
       const cycleResult = await executeSyncFn([trigger]);
       cycles.push(cycleResult);
+      stateBusy = cycleResult.stateBusy === true;
     } catch (err) {
       error ??= toErrorMessage(err);
       cycles.push({});
+    }
+
+    if (stateBusy) {
+      await appendSignal(stateDir, fs).catch(() => {
+        /* the skip is already reported; a lost re-append only loses this retry */
+      });
+      return {
+        hadFollowUp,
+        followUpCount: followUps,
+        skippedSync: true,
+        skippedReason: "state-lock-busy",
+        cycles,
+        error,
+      };
     }
 
     const signalSize = await readSignalSize(stateDir, fs);
