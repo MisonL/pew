@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+- Docs corrected after round 64: `PRIVACY.md` now documents the usage-evidence
+  and accounting-detail payloads and every queue/state file under
+  `~/.config/pew/`, and says the project-reference gateway refuses a
+  non-hash value rather than "re-hashes" it (the code throws); docs/49 and the
+  self-host README name the CI quality workflow's L2/L3 steps instead of the
+  removed api-e2e/browser-e2e jobs; the backup example points at
+  `$HOME/pew-backups`; rate-limit comments say per user where the key is a
+  user id.
+
 ### Added
 - Self-hosted deployment (`deploy/selfhost/`): rqlite replaces D1/KV, the two
   worker handlers run on Node under compose, email+password auth with setup
@@ -55,6 +65,92 @@
   pins the window on all four services.
 
 ### Fixed
+- Round 64 data-integrity fixes. A full scan that could not re-read a file
+  while other files saved rows used to leave that file out of
+  `knownFilePaths`, so the next incremental re-read it from offset 0 and the
+  carried rows went through the SUM aggregation a second time — the history
+  doubled. The failed path now stays recorded when the scan carried rows for
+  it, and the run says so. A corrupted `seenMessageIds` ring in
+  `cursors.json` used to abort the whole WorkBuddy source; `isFileCursor` now
+  validates it as a string array like Claude's `seenIds`. Hermes accounting
+  now accounts a NULL `started_at` session at the epoch instead of dropping
+  it, matching the session path.
+- Session uploads validate the server receipt. `session_records` is keyed by
+  user + session_key and the worker's upsert guard refuses a key another
+  source owns — while still reporting the batch as fully ingested, so the CLI
+  advanced its cursor and compacted the snapshot away; the update was lost
+  for good. The worker now answers `refused_session_keys` for those rows, the
+  CLI keeps exactly those keys pending (and skips compaction for that drain),
+  and grok's session keys gain their missing source prefix so the one
+  unprefixed key shape can no longer collide across sources.
+- The notify coordinator no longer drops a trigger when its cycle is skipped
+  because another Pew process holds `state.lock`. The signal is put back and
+  the run logs `skippedReason: state-lock-busy`; previously the notification
+  vanished until an unrelated tool session fired another hook.
+- CLI hooks now run under the runtime that installed them (`process.execPath`)
+  instead of `/usr/bin/env node` — claude settings, pi extension, openclaw
+  plugin and the opencode plugin all spawn the running binary, so a host with
+  no `node` on PATH works and Windows (no `/usr/bin/env`, cmd.exe quoting) is
+  at least representable; a path that cannot be spelled for the platform's
+  hook shell is refused with an "unsupported" detail instead of writing a
+  broken command. Existing legacy entries remain recognised for status and
+  uninstall. The Codex notifier now claims a command as Pew's only when it
+  carries `--source=codex`.
+- OAuth sessions follow a password reset. Google sign-ins stamp `pwd_v`, the
+  same version stamp credentials sign-ins already carried, so resetting the
+  password ends those sessions instead of leaving them valid until the idle
+  timeout.
+- Registration stops putting the email address on public surfaces: a blank
+  display name stores NULL, and public profile pages/API treat an
+  email-shaped legacy name as absent. The invite check also now runs before
+  the reserved-admin-email check, so the public register form no longer
+  answers "this address is reserved" and becomes an ADMIN_EMAILS oracle.
+- Authenticated bulk reads (`/api/usage`, `/api/usage/by-device`,
+  `/api/sessions`) are rate-limited per user; they returned up to tens of
+  megabytes per call with no ceiling.
+- Web state fixes: settings no longer reruns hydration over unsaved input on
+  every SWR revalidation and writes back the saved nickname/slug; the teams
+  page renders a loading skeleton instead of "no teams", knows the caller's
+  role from the row instead of an unresolved session (owner saw "Leave" for
+  a button that deletes), and disables leaving until the role resolves; the
+  organizations page tracks pending state per organization instead of one
+  shared slot; a season switch no longer lets an old member response mark the
+  new season failed; admin lists keep their stale rows when a revalidation
+  fails; two self-opening dialogs restore focus on close; and self-hosted
+  instances no longer print "pew.md" where their own origin belongs.
+- Auto-registration reports unresolved residue when both compensating
+  deletes fail (a stranded seat permanently blocks the user's next team), and
+  the admin seasons page reflects the real snapshot state: an existing
+  snapshot is labelled and can be regenerated — it used to say the result
+  "cannot be changed" while the route is INSERT OR REPLACE.
+- Pricing lookup uses own-property checks: a model name like `constructor`
+  no longer resolves through the prototype chain into a function and NaN
+  costs. Route-level error logging keeps the failure class (and the pricing
+  map keeps the underlying error) without letting an upstream body reach the
+  logs.
+- worker-read: the pricing sync re-reads the KV meta immediately before
+  writing (narrowing, not closing, the newer-publication race — KV has no
+  compare-and-swap) and reports `NEVER_SYNCED_AT` when its first run could not
+  write entries; window dates are canonicalized at the RPC boundary, so a
+  bare `2026-01-31` upper bound no longer silently drops the last day; the
+  team list carries the caller's role; and the cross-season profile
+  relationship only counts a season that has already begun, so a user cannot
+  register, read co-members' private profiles and withdraw.
+- Web ingest forwards at most 8 writes concurrently, and
+  `deploy/selfhost/upgrade.sh` is now self-describing and fail-before-restart:
+  `--help` works from any working directory and documents every flag and
+  environment variable, a dirty tree is refused unless
+  `PEW_UPGRADE_ALLOW_DIRTY=1`, the running images are tagged `:previous` (and
+  `standalone.previous`) before rebuilding so the documented rollback works,
+  the built image's provenance labels are verified before `compose up`, and a
+  quoted-empty `RQLITE_USERNAME` no longer trips the auth-file guard.
+- The conditional-test-skip AST gate now catches computed members
+  (`it["skipIf"]`) and aliased imports (`import { it as t }`), and
+  `bun run typecheck` runs the same lanes as the commit hook — worker-read's
+  test program and `deploy/selfhost` included — so CI and pre-commit no longer
+  disagree about what is typechecked. The root build stage disables Next.js
+  telemetry, and the standalone SWC-helper fix requires the exact
+  `@swc/helpers` version instead of copying whichever one sorts first.
 - Ingest timestamps are canonicalized at the trust boundary. `hour_start` and
   the session timestamps were accepted in any ISO 8601 spelling (bare seconds,
   milliseconds, microsecond precision from Grok summaries, or an offset like
