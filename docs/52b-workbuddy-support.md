@@ -175,9 +175,13 @@ a file carries more than one).
   subagent sample was available to verify against.
 - **No cost from logs** (see `credit` above); pricing uses model-id matching
   plus the `workbuddy` source fallback in the web pricing table.
-- **Notifier hook** — `notify.ts` passes `workbuddyDirs` to both the token and
-  session syncs (like Grok), so `pew init` can wire the same post-session
-  auto-sync as other supported tools; `pew sync` works without it.
+- **No notifier hook.** `notify.ts` passes `workbuddyDirs` to both syncs (like
+  Grok), so `pew notify --source=workbuddy` syncs when invoked, but the
+  notifier registry's DRIVERS has no workbuddy entry: `pew init
+  --source=workbuddy` answers "Unknown source" and no post-session hook is
+  installed. Run `pew sync` (or call `pew notify --source=workbuddy`) instead.
+  (Corrected 2026-11-30: the round-63 note here claimed init could wire it;
+  that was wrong — the installer semantics are the original statement.)
 - **No usage-evidence records** — the per-request objects are complete, and
   the evidence ledger is currently gated to `pi`/`hermes`.
 - **Dedup needs a `messageId`.** Cross-file/cross-sync dedup keys on

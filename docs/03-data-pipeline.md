@@ -171,7 +171,7 @@ was written around; §1.5 lists every source active today.
 
 ### 1.5 Current source set
 
-Active sources (`SOURCES` in `packages/core/src/constants.ts`, 9):
+Active sources (`SOURCES` in `packages/core/src/constants.ts`, 10):
 
 | Source | Doc | Storage |
 |--------|-----|---------|
@@ -184,6 +184,7 @@ Active sources (`SOURCES` in `packages/core/src/constants.ts`, 9):
 | `opencode` | [07](07-opencode-sqlite-migration.md) | SQLite `message` table (JSON files are legacy) |
 | `openclaw` | this doc §1.4 | JSONL, byte offset |
 | `pi` | [05](05-token-accounting.md) | JSONL messages + compaction events |
+| `workbuddy` | [52b](52b-workbuddy-support.md) | JSONL transcripts, messageId dedup ring |
 
 Six identities are retired (`RETIRED_SOURCES`): `gemini-cli`, `kosmos`,
 `omp`, `pmstudio`, `vscode-copilot`, `zcode`. They stay readable and count
@@ -234,7 +235,7 @@ interface TokenDelta {
 // packages/cli/src/parsers/claude.ts (shared by all parsers)
 interface ParsedDelta {
   source: "antigravity" | "claude-code" | "codex" | "copilot-cli" | "grok"
-        | "hermes" | "opencode" | "openclaw" | "pi";
+        | "hermes" | "opencode" | "openclaw" | "pi" | "workbuddy";
   model: string;           // e.g. "claude-sonnet-4-20250514", "gemini-2.5-pro"
   timestamp: string;       // ISO 8601
   tokens: TokenDelta;
