@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { NotifierOperationResult, NotifierStatus } from "@pew/core";
-import { shellArg } from "./shell-quote.js";
+import { hookCommandArg } from "./shell-quote.js";
 
 interface ClaudeHookFs {
   readFile: (path: string, encoding: BufferEncoding) => Promise<string>;
@@ -23,6 +23,15 @@ export async function installClaudeHook(
 ): Promise<NotifierOperationResult> {
   const fs = opts.fs ?? { readFile, writeFile, mkdir };
   const command = buildClaudeHookCommand(opts.notifyPath);
+  if (command === null) {
+    return {
+      source: SOURCE,
+      action: "skip",
+      changed: false,
+      detail:
+        "unsupported: the notify path cannot be spelled safely in a Windows hook command (it contains a quote or %)",
+    };
+  }
   const accepted = acceptedCommands(opts.notifyPath);
   const loaded = await loadSettings(opts.settingsPath, fs);
   if (loaded.status === "invalid") {
@@ -208,11 +217,22 @@ export async function getClaudeHookStatus(opts: ClaudeHookOptions): Promise<Noti
 
 /** Both spellings an entry may legitimately carry; see legacyClaudeHookCommand. */
 function acceptedCommands(notifyPath: string): string[] {
-  return [buildClaudeHookCommand(notifyPath), legacyClaudeHookCommand(notifyPath)];
+  const current = buildClaudeHookCommand(notifyPath);
+  return current === null ? [legacyClaudeHookCommand(notifyPath)] : [current, legacyClaudeHookCommand(notifyPath)];
 }
 
-function buildClaudeHookCommand(notifyPath: string): string {
-  return `/usr/bin/env node ${shellArg(notifyPath)} --source=${SOURCE}`;
+/**
+ * The command Pew writes today: the runtime that is running the installer,
+ * spelled out, so the hook does not depend on `node` being on the host tool's
+ * PATH — on Windows `/usr/bin/env` does not exist at all. Returns null when
+ * the runtime or script path has no safe spelling for this platform's hook
+ * shell (see hookCommandArg).
+ */
+function buildClaudeHookCommand(notifyPath: string): string | null {
+  const runtime = hookCommandArg(process.execPath);
+  const script = hookCommandArg(notifyPath);
+  if (runtime === null || script === null) return null;
+  return `${runtime} ${script} --source=${SOURCE}`;
 }
 
 /**

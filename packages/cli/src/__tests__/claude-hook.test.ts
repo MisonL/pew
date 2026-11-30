@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { shellArg } from "../notifier/shell-quote.js";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ describe("Claude hook installer", () => {
     const saved = JSON.parse(await readFile(settingsPath, "utf8"));
     const command = saved.hooks.SessionEnd[0].hooks[0].command as string;
 
-    expect(command).toBe(`/usr/bin/env node '${hostile}' --source=claude-code`);
+    expect(command).toBe(`${shellArg(process.execPath)} '${hostile}' --source=claude-code`);
     expect(command).not.toContain(`"${hostile}"`);
   });
 
@@ -51,7 +52,7 @@ describe("Claude hook installer", () => {
     await installClaudeHook({ settingsPath, notifyPath: spaced });
     const saved = JSON.parse(await readFile(settingsPath, "utf8"));
     expect(saved.hooks.SessionEnd[0].hooks[0].command)
-      .toBe(`/usr/bin/env node "${spaced}" --source=claude-code`);
+      .toBe(`${shellArg(process.execPath)} "${spaced}" --source=claude-code`);
   });
 
   it("upgrades an entry still carrying the legacy double-quoted spelling in place", async () => {
@@ -66,7 +67,7 @@ describe("Claude hook installer", () => {
     // One entry, not two, and the dangerous spelling is gone.
     expect(saved.hooks.SessionEnd).toHaveLength(1);
     expect(saved.hooks.SessionEnd[0].hooks).toHaveLength(1);
-    expect(saved.hooks.SessionEnd[0].hooks[0].command).toBe(`/usr/bin/env node '${hostile}' --source=claude-code`);
+    expect(saved.hooks.SessionEnd[0].hooks[0].command).toBe(`${shellArg(process.execPath)} '${hostile}' --source=claude-code`);
   });
 
   it("reports a legacy-spelled hook as installed and removes it on uninstall", async () => {

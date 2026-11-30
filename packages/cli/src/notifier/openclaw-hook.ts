@@ -287,7 +287,9 @@ export default function register(api) {
 async function triggerSync() {
   try {
     if (await isThrottled()) return;
-    const child = spawn("/usr/bin/env", ["node", NOTIFY_PATH, "--source=openclaw"], {
+    // process.execPath, not node from PATH: the gateway may run on a host
+    // whose PATH (or platform — Windows has no /usr/bin/env) lacks it.
+    const child = spawn(process.execPath, [NOTIFY_PATH, "--source=openclaw"], {
       detached: true,
       stdio: "ignore",
       env: { ...process.env },

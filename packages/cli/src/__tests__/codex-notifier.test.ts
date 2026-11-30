@@ -659,6 +659,30 @@ describe("Codex notifier installer", () => {
     ).toBe("not-installed");
   });
 
+  it("does not claim a command that runs Pew's notify path with another source", async () => {
+    // A user's own wrapper can point at notify.cjs; it is Pew's hook only when
+    // it carries --source=codex. Claiming it would let status report installed
+    // and uninstall delete a command Pew never wrote.
+    await writeFile(
+      configPath,
+      'notify = ["/usr/local/bin/node", "/tmp/pew/bin/notify.cjs", "--source=claude-code"]\n',
+      "utf8",
+    );
+
+    expect(
+      await getCodexNotifierStatus({ configPath, notifyPath, originalBackupPath }),
+    ).toBe("not-installed");
+
+    const uninstall = await uninstallCodexNotifier({
+      configPath,
+      notifyPath,
+      originalBackupPath,
+      runtimePath: "/usr/local/bin/node",
+    });
+    expect(uninstall.action).toBe("skip");
+    expect(await readFile(configPath, "utf8")).toContain("notify.cjs");
+  });
+
   it("refuses to overwrite a top-level notify that is not an array", async () => {
     const original = 'model = "gpt-5"\nnotify = true\n';
     await writeFile(configPath, original, "utf8");

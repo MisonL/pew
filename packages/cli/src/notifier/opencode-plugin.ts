@@ -113,6 +113,7 @@ function buildOpenCodePlugin({ notifyPath }: { notifyPath: string }): string {
   // runtime; we assemble that placeholder via string concat so it survives
   // the outer JS template literal without triggering a JS interpolation here.
   const bunShellPlaceholder = "$" + "{notifyPath}";
+  const runtimePlaceholder = "$" + "{process.execPath}";
   return `// ${PLUGIN_MARKER}
 const notifyPath = ${JSON.stringify(notifyPath)};
 export const PewTrackerPlugin = async ({ $ }) => {
@@ -121,7 +122,10 @@ export const PewTrackerPlugin = async ({ $ }) => {
       if (!event || event.type !== "session.updated") return;
       try {
         if (!notifyPath) return;
-        const proc = $\`/usr/bin/env node ${bunShellPlaceholder} --source=opencode\`;
+        // The plugin runtime's own binary, so the notify does not depend on a
+        // node on PATH (Windows has no /usr/bin/env). Bun's $ quotes the
+        // interpolated values, so paths with spaces stay one argument.
+        const proc = $\`${runtimePlaceholder} ${bunShellPlaceholder} --source=opencode\`;
         if (proc && typeof proc.catch === "function")
           proc.catch(() => {
             // Fire-and-forget notify; failures are non-fatal for token sync.
