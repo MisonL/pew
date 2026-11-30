@@ -1199,6 +1199,14 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // cursor-loss detection (`!cursor && knownFilePaths[path]`) would
   // then trigger a spurious full rescan the next time that path
   // reappears in discovery.
+  //
+  // There is one exception — a path a FULL scan failed to parse while that
+  // scan still CARRIED prior queue rows it could not reproduce. The decision
+  // needs the queue contents, so it is made below once `carriedRecords` is
+  // known (see the `parseFailedPaths` merge there). Recording it routes the
+  // next run through the "cursor entry lost" replay check — a clear-and-
+  // rescan, never a SUM — instead of letting a recovered file be read from
+  // offset 0 as "brand new" on top of the carried row.
   const knownMerged: Record<string, true> = { ...(cursors.knownFilePaths ?? {}) };
   for (const fp of cursorValidPaths) knownMerged[fp] = true;
   cursors.knownFilePaths = knownMerged;
@@ -1471,6 +1479,25 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   const carriedRecords = initialCursorEmpty
     ? oldRecords.filter((record) => record.source !== "antigravity" &&
       !isRetiredSource(record.source) && !scannedKeys.has(tokenRecordKey(record))) : [];
+  // A full scan that failed to parse a file leaves that file's prior queue
+  // rows behind as `carriedRecords`, and the file gets no cursor. Without a
+  // marker, the next INCREMENTAL run sees a cursor-less path it has never
+  // heard of, treats it as brand new, reads it from offset 0 and SUMs its
+  // history on top of the carried row — permanent inflation the server
+  // upsert cannot undo. Record the failed path so that run takes the
+  // "cursor entry lost" replay (clear-and-rescan, a replace) instead.
+  //
+  // Gated on carried rows actually existing: when the scan carried nothing
+  // (the `2296daab` first-sync case, PR #152's spurious-rescan loop), the
+  // queue holds no row of its own for the failed file, and its later
+  // successful read as a genuinely new file is the correct SUM.
+  if (initialCursorEmpty && carriedRecords.length > 0 && parseFailedPaths.size > 0) {
+    for (const fp of parseFailedPaths) {
+      cursors.knownFilePaths = { ...(cursors.knownFilePaths ?? {}), [fp]: true };
+    }
+    onProgress?.({ source: "all", phase: "warn",
+      message: `A full scan carried queue rows for ${parseFailedPaths.size} file(s) it could not re-read; the next sync will rescan instead of adding to them` });
+  }
   let finalRecords = initialCursorEmpty
     ? (fullScanFoundData ? [...records, ...carriedRecords, ...retiredRecords] : undefined)
     : records.length > 0 ? aggregateRecords([...oldRecords, ...records]) : undefined;

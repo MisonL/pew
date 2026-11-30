@@ -45,6 +45,12 @@ function isFileCursor(value: unknown): value is FileCursor {
     if (!Array.isArray(value.seenIds)) return false;
     if (!value.seenIds.every((id) => typeof id === "string")) return false;
   }
+  // WorkBuddy's cross-file dedup ring is the same shape and the same hazard
+  // (its driver's preload() also iterates it over every file's cursor).
+  if (value.seenMessageIds !== undefined) {
+    if (!Array.isArray(value.seenMessageIds)) return false;
+    if (!value.seenMessageIds.every((id) => typeof id === "string")) return false;
+  }
   // Resume arithmetic: a non-numeric offset becomes NaN in comparisons and
   // inside createReadStream's start option, and a string offset or size
   // silently skips or replays the file. Byte positions and sizes must also

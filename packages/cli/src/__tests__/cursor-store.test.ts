@@ -146,6 +146,28 @@ describe("CursorStore", () => {
     expect(state.knownFilePaths).toEqual({ "/good": true, "/number": true, "/entries": true });
   });
 
+  it("drops a per-file entry whose WorkBuddy message-id ring is not a list of ids", async () => {
+    // WorkBuddy's preload() lifts every persisted `seenMessageIds` into the
+    // per-run dedup Set the same way Claude does with `seenIds`; a number made
+    // the loop throw before any source could parse.
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(
+      join(tempDir, "cursors.json"),
+      JSON.stringify({
+        version: 1,
+        files: {
+          "/good": { inode: 1, offset: 10, seenMessageIds: ["a"], updatedAt: "x" },
+          "/number": { inode: 1, offset: 10, seenMessageIds: 5, updatedAt: "x" },
+          "/entries": { inode: 1, offset: 10, seenMessageIds: [5], updatedAt: "x" },
+        },
+        knownFilePaths: { "/good": true, "/number": true, "/entries": true },
+      }),
+    );
+    const state = await new CursorStore(tempDir).load();
+    expect(Object.keys(state.files)).toEqual(["/good"]);
+    expect(state.knownFilePaths).toEqual({ "/good": true, "/number": true, "/entries": true });
+  });
+
   it("discards the state when a codex scope's usage-key set is not iterable", async () => {
     // The scan seeds ctx.codexSeenUsageKeys with `new Set(scope.usageKeys)`;
     // a non-iterable value threw "number 5 is not iterable" before any file

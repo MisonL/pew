@@ -101,7 +101,12 @@ export function hermesAccountingSnapshots(rows: SessionRow[], modelRows: Auxilia
   const output: ParsedDelta[] = [];
   const fields = ["input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens"] as const;
   for (const row of rows) {
-    if (!fields.every((f) => optionalToken(row[f]) !== null) || !Number.isFinite(row.started_at)) continue;
+    // A NULL/NaN started_at lands at the epoch — the same fallback the
+    // session-level delta path uses (see the comment there) — instead of
+    // vanishing. Skipping the row here while the session snapshot still
+    // counted it left the accounting ledger missing a bucket the token side
+    // reported, so the reconcile answer was permanently "no base".
+    if (!fields.every((f) => optionalToken(row[f]) !== null)) continue;
     const timestamp = new Date(coerceEpochMs(row.started_at)).toISOString();
     const candidates = modelRows.filter((m) => m.session_id === row.id && m.task === "");
     const matches = candidates.length > 0 && candidates.every((m) => fields.every((f) => optionalToken(m[f]) !== null)) &&
