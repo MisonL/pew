@@ -30,13 +30,21 @@ Token data is **aggregated into 30-minute buckets** before leaving your machine.
 | Model | Last model used in the session |
 | Project reference | **SHA-256 hash** (see below) |
 
+### Usage evidence (per-call metadata)
+
+Some tools expose usage split by call type (compaction, background review, approvals, ...). pew uploads that split as opaque evidence: hashed event and group identifiers (SHA-256, never raw session, request, route or profile strings), the call type and origin, the provider, granularity and time precision, the timestamp or interval the tool reported, a call count, and a monotonic source revision. No prompt, response or route text is included.
+
+### Accounting details
+
+Accounting details are the tool's own recorded totals and costs, uploaded to reconcile pew's aggregated counters. Each record carries the recorded input/output totals (cache read/write as subsets), the model and provider, a safe route label or hash (never a billing URL), the service tier, context-size ranges, request counts, a data-quality label, and the tool's reported costs as decimal units with scale, currency and kind. Raw tool bodies are never uploaded.
+
 ### Project references (hashed)
 
 For compatibility with existing CLI versions, session records may include a project reference. pew **never transmits project names or file paths**:
 
 1. Each parser extracts a raw project identifier (e.g. a directory name, a working directory path, an upstream project ID).
 2. The identifier is hashed: `SHA-256(raw)[0:16]` — a one-way, irreversible 16-character hex string.
-3. A defense-in-depth gateway in the CLI re-hashes any value that doesn't match the expected hex format before upload.
+3. A defense-in-depth gateway in the CLI refuses to upload a project reference that is not exactly 16 lowercase hex characters: a parser bug fails the sync loudly instead of leaking a raw path.
 
 The server stores only the hash. Project management and project-based statistics have been removed from the web dashboard.
 
@@ -62,9 +70,10 @@ This is standard OAuth data required for authentication.
 
 | Data | Location |
 |------|----------|
-| Cursor state (file paths, byte offsets) | `~/.config/pew/cursors.json` |
-| Upload queue | `~/.config/pew/queue.jsonl` |
-| API key | `~/.config/pew/config.json` |
+| Cursor state (file paths, byte offsets) | `~/.config/pew/cursors.json`, `session-cursors.json` |
+| Upload queues | `~/.config/pew/queue.jsonl`, `session-queue.jsonl`, `evidence-queue.jsonl`, `accounting-queue.jsonl` (each with a `.state.json`) |
+| API key | `~/.config/pew/config.json` (host-scoped files for self-hosted instances) |
+| Device id and crash journal | `~/.config/pew/device.json`, `sync-commit.json`, `state.lock` |
 
 Cursor files contain absolute file paths (needed to track read progress), but this data **never leaves your device**.
 
