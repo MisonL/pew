@@ -195,11 +195,26 @@ export async function findCredentialUser(email: string): Promise<CredentialUser 
  */
 export async function registerWithInvite(input: {
   email: string;
-  name: string;
+  name: string | null;
   password: string;
   inviteCode: string;
 }): Promise<{ userId: string }> {
   const { email, name, password, inviteCode } = input;
+
+  const dbRead = await getDbRead();
+  const requireInvite = (await dbRead.getAppSetting("require_invite_code")) !== "false";
+
+  // Invite format comes first so an anonymous caller without a code gets the
+  // same "invite required" answer for every address. Checking the admin list
+  // first answered "This email address is reserved" only for ADMIN_EMAILS
+  // addresses — a free oracle for the administrator's address (the message is
+  // on the route's allowlist and surfaces as a 400).
+  if (requireInvite && !validateInviteCode(inviteCode)) {
+    throw new Error("A valid invite code is required to register");
+  }
+  if (inviteCode && !validateInviteCode(inviteCode)) {
+    throw new Error("A valid invite code is required to register");
+  }
 
   // Admin status is a string match on ADMIN_EMAILS (lib/admin.ts), and this
   // path does not verify that the caller owns the address — OAuth does. An
@@ -207,16 +222,6 @@ export async function registerWithInvite(input: {
   // owner's first Google login and inherit admin. Bootstrap is exempt: it is
   // the first user and becomes admin by design.
   if (isAdmin(email)) throw new Error("This email address is reserved");
-
-  const dbRead = await getDbRead();
-  const requireInvite = (await dbRead.getAppSetting("require_invite_code")) !== "false";
-
-  if (requireInvite && !validateInviteCode(inviteCode)) {
-    throw new Error("A valid invite code is required to register");
-  }
-  if (inviteCode && !validateInviteCode(inviteCode)) {
-    throw new Error("A valid invite code is required to register");
-  }
 
   const dbWrite = await getDbWrite();
   const userId = crypto.randomUUID();
@@ -426,7 +431,7 @@ export async function passwordVersion(userId: string): Promise<string> {
  */
 export async function bootstrapAdmin(input: {
   email: string;
-  name: string;
+  name: string | null;
   password: string;
 }): Promise<{ userId: string }> {
   const { email, name, password } = input;

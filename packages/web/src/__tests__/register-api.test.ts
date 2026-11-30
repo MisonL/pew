@@ -118,6 +118,28 @@ describe("POST /api/auth/register", () => {
     expect(await res.json()).toMatchObject({ ok: true, admin: false });
   });
 
+  it("stores NULL, not the email address, when the display name is blank", async () => {
+    // users.name is rendered on the public profile and the leaderboard
+    // (nickname ?? name). Defaulting it to the email put every registrant's
+    // address on public pages; display layers already fall back to
+    // "Anonymous" for a null name.
+    mockQuery.mockResolvedValue({ results: [{ n: 1 }] });
+    dbWrite.execute
+      .mockResolvedValueOnce({ changes: 1, duration: 0 }) // consume invite
+      .mockResolvedValueOnce({ changes: 1, duration: 0 }); // insert user
+
+    const res = await post({
+      email: "blank@x.y",
+      password: "password123",
+      inviteCode: "ABCD2345",
+    });
+    expect(res.status).toBe(200);
+    const insert = dbWrite.execute.mock.calls.find(([sql]) =>
+      String(sql).includes("INSERT INTO users"));
+    expect(insert).toBeDefined();
+    expect((insert![1] as unknown[])[2]).toBeNull();
+  });
+
   it("maps an invite rejection to 400", async () => {
     mockQuery.mockResolvedValueOnce({ results: [{ n: 1 }] });
     dbWrite.execute.mockResolvedValueOnce({ changes: 0, duration: 0 }); // code invalid

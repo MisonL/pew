@@ -262,4 +262,14 @@ describe("passwordVersion", () => {
     mockQuery.mockResolvedValueOnce({ results: [{ password_hash: null }] });
     expect(await passwordVersion("u1")).toBe("");
   });
+
+  it("changes when a reset sets a password on a password-less user", async () => {
+    // OAuth sessions are stamped with this version at sign-in (auth.ts
+    // jwtCallback). For an OAuth-only account it is ""; the admin's reset
+    // sets a hash, so the value must change or the Google session survives it.
+    mockQuery.mockResolvedValueOnce({ results: [{ password_hash: null }] });
+    expect(await passwordVersion("u1")).toBe("");
+    mockQuery.mockResolvedValueOnce({ results: [{ password_hash: "scrypt$32768$8$1$AAAA$NEWHASH1" }] });
+    expect(await passwordVersion("u1")).toBe("NEWHASH1");
+  });
 });

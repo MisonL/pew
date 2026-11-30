@@ -109,11 +109,11 @@ export async function POST(request: Request) {
   try {
     if (await instanceIsEmpty()) {
       bootstrapping = true;
-      const { userId } = await bootstrapAdmin({ email, name: name || email, password });
+      const { userId } = await bootstrapAdmin({ email, name: name || null, password });
       return NextResponse.json({ ok: true, userId, admin: true });
     }
 
-    const { userId } = await registerWithInvite({ email, name: name || email, password, inviteCode });
+    const { userId } = await registerWithInvite({ email, name: name || null, password, inviteCode });
     return NextResponse.json({ ok: true, userId, admin: false });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Registration failed";

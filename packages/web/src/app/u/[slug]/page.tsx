@@ -36,7 +36,13 @@ export async function generateMetadata({
     return GENERIC_METADATA;
   }
 
-  const displayName = user.name ?? user.slug ?? slug;
+  // When the user never chose a display name their `name` is their sign-in
+  // email (round 64 stopped defaulting it to the email, but older rows still
+  // carry it). An email-shaped name is treated as "no name" here so the
+  // address does not end up in the page title or social-share preview; an
+  // explicit nickname still wins.
+  const storedName = user.name && !user.name.includes("@") ? user.name : null;
+  const displayName = user.nickname ?? storedName ?? user.slug ?? slug;
 
   return {
     title: `${displayName} — pew`,

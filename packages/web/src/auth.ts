@@ -136,20 +136,42 @@ export async function authorizeCredentials(input: {
 
 
 /** Persist user ID (and password version) into the JWT token. */
-export function jwtCallback({
+export async function jwtCallback({
   token,
   user,
+  account,
 }: {
   token: JWT;
   user?: User;
-}): JWT {
+  account?: { provider?: string } | null;
+}): Promise<JWT> {
   if (user?.id) {
     token.userId = user.id;
   }
   // Carry the password version from the credentials authorize() result so a
-  // later reset invalidates this token. OAuth logins carry none.
+  // later reset invalidates this token.
   const pwdV = (user as { pwd_v?: string } | undefined)?.pwd_v;
-  if (pwdV) token.pwd_v = pwdV;
+  if (pwdV) {
+    token.pwd_v = pwdV;
+  } else if (user?.id && account?.provider && account.provider !== "credentials") {
+    // An OAuth sign-in must also be subject to the reset check. Without a
+    // version the session survived a password reset for up to the 7-day idle
+    // window (comp-3157): the admin's "reset the password to lock the
+    // attacker out" was silently ineffective for any account that had also
+    // signed in with Google. Stamp the CURRENT version at sign-in; the empty
+    // string is a valid version for an OAuth-only account, and a later reset
+    // (which sets a real hash) changes it and invalidates the session.
+    // Tokens minted before this change carry no version and stay unchecked —
+    // they age out with the idle timeout and are re-stamped at the next
+    // sign-in.
+    try {
+      token.pwd_v = await passwordVersion(user.id);
+    } catch {
+      // A version lookup failure must not turn a valid OAuth sign-in into a
+      // failure. Leaving the token unstamped reproduces the pre-fix behavior
+      // for this one token; the next sign-in retries.
+    }
+  }
   return token;
 }
 
@@ -170,8 +192,9 @@ export async function sessionCallback({
   if (!token.userId) return session;
 
   const tokenV = token.pwd_v as string | undefined;
-  // Only tokens that carry a version are subject to the check; OAuth tokens
-  // (no pwd_v) are unaffected.
+  // Only tokens that carry a version are subject to the check. Every token
+  // minted at sign-in since the OAuth stamping (jwtCallback) carries one;
+  // tokens minted before it do not, and age out with the idle timeout.
   if (tokenV !== undefined) {
     const current = await passwordVersion(token.userId as string);
     if (current !== tokenV) {

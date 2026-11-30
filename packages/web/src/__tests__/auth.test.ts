@@ -269,31 +269,44 @@ describe("login limiter backend switch", () => {
 // ---------------------------------------------------------------------------
 
 describe("jwtCallback", () => {
-  it("should persist user.id into token.userId", () => {
+  it("should persist user.id into token.userId", async () => {
     const token = { sub: "abc" } as JWT;
-    const result = jwtCallback({ token, user: { id: "user-123" } });
+    const result = await jwtCallback({ token, user: { id: "user-123" } });
     expect(result.userId).toBe("user-123");
   });
 
-  it("should not overwrite existing token when no user", () => {
+  it("should not overwrite existing token when no user", async () => {
     const token = { sub: "abc", userId: "existing" } as JWT;
-    const result = jwtCallback({ token });
+    const result = await jwtCallback({ token });
     expect(result.userId).toBe("existing");
   });
 
-  it("should not set userId when user has no id", () => {
+  it("should not set userId when user has no id", async () => {
     const token = { sub: "abc" } as JWT;
-    const result = jwtCallback({ token, user: {} });
+    const result = await jwtCallback({ token, user: {} });
     expect(result.userId).toBeUndefined();
   });
 
-  it("carries pwd_v from the credentials authorize result", () => {
+  it("carries pwd_v from the credentials authorize result", async () => {
     const token = {} as JWT;
-    const result = jwtCallback({
+    const result = await jwtCallback({
       token,
       user: { id: "u1", pwd_v: "VERSION1" } as unknown as User,
+      account: { provider: "credentials" },
     });
     expect(result.pwd_v).toBe("VERSION1");
+  });
+
+  it("stamps the current password version on an OAuth sign-in", async () => {
+    const token = {} as JWT;
+    const { passwordVersion } = await import("@/lib/credentials");
+    vi.mocked(passwordVersion).mockResolvedValueOnce("");
+    const result = await jwtCallback({
+      token,
+      user: { id: "u-oauth" } as unknown as User,
+      account: { provider: "google" },
+    });
+    expect(result.pwd_v).toBe("");
   });
 });
 
@@ -380,5 +393,18 @@ describe("sessionCallback", () => {
     const result = await sessionCallback({ session, token });
     expect(result?.user?.id).toBe("u1");
     expect(passwordVersion).not.toHaveBeenCalled();
+  });
+
+  it("version-checks an OAuth-signed-in Google user after a credentials reset", async () => {
+    // comp-3157: an admin reset changes password_hash, but a Google session
+    // carried no pwd_v and stayed valid for up to the 7-day idle window. The
+    // google signIn callback now stamps the version at sign-in, so the same
+    // reset invalidates that session too.
+    const session = { user: { id: "", name: "A" }, expires: "2026-12-31" } as Session;
+    const token = { userId: "u1", pwd_v: "OLDOLDOL", provider: "google" } as JWT;
+    const { passwordVersion } = await import("@/lib/credentials");
+    vi.mocked(passwordVersion).mockResolvedValueOnce("NEWNEWNE");
+    const result = await sessionCallback({ session, token });
+    expect(result?.user?.id).toBe("");
   });
 });
