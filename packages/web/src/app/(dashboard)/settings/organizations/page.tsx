@@ -6,6 +6,7 @@ import { fetcher } from "@/lib/fetcher";
 import { Building2, Users, Check, Loader2, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ErrorBanner } from "@/components/ui/error-banner";
+import { failedToLoad } from "@/lib/fetch-state";
 import { Button } from "@nocoo/basalt/components/button";
 import {
   Dialog,
@@ -57,7 +58,6 @@ export default function OrganizationsPage() {
   const [overrides, setOverrides] = useState<
     Map<string, { joined: boolean; delta: number }>
   >(new Map());
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const baseMyOrgIds = useMemo(
@@ -83,7 +83,11 @@ export default function OrganizationsPage() {
   }, [allData, overrides]);
 
   const loading = allLoading || mineLoading;
-  const error = allError || mineError ? "Failed to load organizations" : null;
+  // "My organizations" feeds the Join/Leave state only. A failure there
+  // replaced the whole page — including the already-loaded directory — with
+  // an error banner; degrade to "membership unknown" and keep the list.
+  const mineFailed = failedToLoad(mineData, mineError);
+  const error = allError ? "Failed to load organizations" : null;
 
   // Members modal state
   const [membersModalOrg, setMembersModalOrg] = useState<Organization | null>(null);
@@ -101,57 +105,64 @@ export default function OrganizationsPage() {
   // Join / Leave
   // ---------------------------------------------------------------------------
 
-  const handleJoin = async (orgId: string) => {
-    setPendingAction(orgId);
+  // Set of org ids with a join/leave in flight. A single "pendingAction" slot
+  // meant a second click on another org cleared the first org's spinner and
+  // optimistic state, and the shared `overrides` map was reset by whichever
+  // request settled first. Entries are removed per org on completion, and the
+  // revalidation is sequenced so the optimistic delta is never double-counted
+  // while `mutateMine` (which already includes the change) is still loading.
+  const [pendingActions, setPendingActions] = useState<Set<string>>(new Set());
+
+  const markPending = (orgId: string, adding: boolean) => {
+    setPendingActions((prev) => {
+      const next = new Set(prev);
+      if (adding) next.add(orgId);
+      else next.delete(orgId);
+      return next;
+    });
+  };
+
+  const handleMembership = async (orgId: string, action: "join" | "leave") => {
+    markPending(orgId, true);
     setActionError(null);
     try {
-      const res = await fetch(`/api/organizations/${orgId}/join`, { method: "POST" });
+      const res = await fetch(
+        `/api/organizations/${orgId}/${action}`,
+        action === "join" ? { method: "POST" } : { method: "DELETE" },
+      );
       if (!res.ok) {
         // Without this the button just snapped back: the user believed they
         // had joined until a reload showed they had not.
         const body = await res.json().catch(() => ({})) as { error?: string };
-        setActionError(body.error ?? "Could not join the organization");
+        setActionError(body.error ?? (action === "join" ? "Could not join the organization" : "Could not leave the organization"));
       } else {
         setOverrides((prev) => {
           const next = new Map(prev);
-          next.set(orgId, { joined: true, delta: 1 });
+          next.set(orgId, { joined: action === "join", delta: action === "join" ? 1 : -1 });
           return next;
         });
-        await mutateAll();
-        await mutateMine();
-        setOverrides(new Map());
+        // Drop this org's override as soon as BOTH lists come back, and only
+        // this org's: another org's in-flight override stays.
+        try {
+          await Promise.all([mutateAll(), mutateMine()]);
+        } finally {
+          setOverrides((prev) => {
+            if (!prev.has(orgId)) return prev;
+            const next = new Map(prev);
+            next.delete(orgId);
+            return next;
+          });
+        }
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Request failed");
+      setActionError(err instanceof Error ? err.message : (action === "join" ? "Request failed" : "Could not leave the organization"));
     } finally {
-      setPendingAction(null);
+      markPending(orgId, false);
     }
   };
 
-  const handleLeave = async (orgId: string) => {
-    setPendingAction(orgId);
-    setActionError(null);
-    try {
-      const res = await fetch(`/api/organizations/${orgId}/leave`, { method: "DELETE" });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({})) as { error?: string };
-        setActionError(body.error ?? "Could not leave the organization");
-      } else {
-        setOverrides((prev) => {
-          const next = new Map(prev);
-          next.set(orgId, { joined: false, delta: -1 });
-          return next;
-        });
-        await mutateAll();
-        await mutateMine();
-        setOverrides(new Map());
-      }
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Could not leave the organization");
-    } finally {
-      setPendingAction(null);
-    }
-  };
+  const handleJoin = (orgId: string) => handleMembership(orgId, "join");
+  const handleLeave = (orgId: string) => handleMembership(orgId, "leave");
 
   // ---------------------------------------------------------------------------
   // Members modal
@@ -246,6 +257,15 @@ export default function OrganizationsPage() {
             <Banner variant="error" size="sm" description={actionError} />
           </div>
         )}
+        {mineFailed && (
+          <div className="mb-3">
+            <Banner
+              variant="error"
+              size="sm"
+              description="Could not load your organization memberships, so Join/Leave may be out of date. Reload the page to retry."
+            />
+          </div>
+        )}
         <h2 className="flex items-center gap-2 text-sm font-medium text-foreground mb-3">
           <Building2 className="h-4 w-4" strokeWidth={1.5} />
           Available Organizations
@@ -260,7 +280,7 @@ export default function OrganizationsPage() {
           <div className="rounded-xl bg-secondary divide-y divide-border overflow-hidden">
             {organizations.map((org) => {
               const isMember = myOrgIds.has(org.id);
-              const isPending = pendingAction === org.id;
+              const isPending = pendingActions.has(org.id);
 
               return (
                 <div

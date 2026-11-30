@@ -37,6 +37,8 @@ interface Team {
   created_by: string;
   member_count: number;
   logoUrl: string | null;
+  /** The caller's membership role for this team (from team_members). */
+  role?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -77,7 +79,14 @@ function TeamCard({
   onMessage: (msg: { type: "success" | "error"; text: string }) => void;
   onRefresh: () => void;
 }) {
-  const isOwner = currentUserId === team.created_by;
+  // Prefer the membership role the teams API already sent (it is read from
+  // team_members). Deriving ownership from the session compared an id that is
+  // null until the session resolves, so a sole owner briefly saw "Leave" —
+  // and DELETE /api/teams/:id deletes the whole team for a sole owner.
+  const isOwner = team.role !== undefined && team.role !== null
+    ? team.role === "owner"
+    : currentUserId !== null && currentUserId === team.created_by;
+  const roleResolved = team.role !== undefined || currentUserId !== null;
   const hasOtherMembers = team.member_count > 1;
 
   const { confirm, dialogProps } = useConfirm();
@@ -158,6 +167,7 @@ function TeamCard({
               variant="ghost"
               size="sm"
               onClick={handleLeave}
+              disabled={!roleResolved}
               className={isOwner ? "hover:bg-basalt-destructive/10 hover:text-basalt-destructive" : undefined}
               aria-label={isOwner ? "Delete team" : "Leave team"}
             >
@@ -198,7 +208,7 @@ function TeamCard({
 // ---------------------------------------------------------------------------
 
 export default function TeamsPage() {
-  const { data: teamsData, mutate: mutateTeams, error: teamsError } = useSWR<{ teams: Team[] }>(
+  const { data: teamsData, mutate: mutateTeams, error: teamsError, isLoading: teamsLoading } = useSWR<{ teams: Team[] }>(
     "/api/teams",
     fetcher,
   );
@@ -206,6 +216,9 @@ export default function TeamsPage() {
   // A failed load is not "no teams": the empty state below told a member of
   // several teams that they belonged to none whenever /api/teams answered 500.
   const teamsFailed = failedToLoad(teamsData, teamsError);
+  // …and neither is a load still in flight: the first frame rendered the same
+  // "You're not in any teams yet." until the response landed.
+  const teamsPending = teamsLoading && teamsData === undefined && teamsError === undefined;
   const [showCreateTeam, setShowCreateTeam] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
   const [creatingTeam, setCreatingTeam] = useState(false);
@@ -410,7 +423,13 @@ export default function TeamsPage() {
         )}
 
         {/* Teams list */}
-        {teamsFailed ? (
+        {teamsPending ? (
+          <div className="space-y-2" role="status" aria-busy="true" aria-label="Loading teams">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-16 animate-pulse rounded-basalt-card bg-basalt-secondary" />
+            ))}
+          </div>
+        ) : teamsFailed ? (
           <ErrorBanner
             messagePrefix="Failed to load teams"
             error={teamsError instanceof Error ? teamsError.message : "Request failed"}

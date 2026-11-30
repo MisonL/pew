@@ -16,6 +16,7 @@ import { Badge } from "@nocoo/basalt/components/badge";
 import { Slider } from "@nocoo/basalt/components/slider";
 import { Button } from "@nocoo/basalt/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@nocoo/basalt/components/dialog";
+import { useRestoreDialogFocus } from "@/lib/restore-dialog-focus";
 import { Banknote, ExternalLink, Info, Settings, X } from "lucide-react";
 import { rowIconClassName } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -531,6 +532,8 @@ export function SalaryCalculatorCard({
 }: SalaryCalculatorCardProps) {
   const [huangRatio, setHuangRatio] = useState(50);
   const [priceMultiplier, setPriceMultiplier] = useState(100);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const restoreFocus = useRestoreDialogFocus(dialogOpen);
   const yearlySalary = dailyCostToYearlySalary(dailyAverageCost, huangRatio, priceMultiplier);
 
   const contextValue = useMemo(
@@ -540,7 +543,7 @@ export function SalaryCalculatorCard({
 
   return (
     <SalaryEstimatorContext.Provider value={contextValue}>
-      <Dialog>
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <section aria-label="Salary calculator" className={cn("@container min-w-0 rounded-card bg-secondary p-4 flex flex-col", className)}>
           <div className="mb-3 flex min-h-12 items-center justify-between gap-2">
             <div className="space-y-1">
@@ -583,7 +586,7 @@ export function SalaryCalculatorCard({
             </dl>
           </div>
         </section>
-        <DialogContent size="xl" className="sm:w-[72rem] p-4 sm:p-7">
+        <DialogContent size="xl" className="sm:w-[72rem] p-4 sm:p-7" onCloseAutoFocus={restoreFocus}>
           <div className="mb-6 flex items-start justify-between gap-3">
             <DialogHeader>
               <DialogTitle>Salary settings</DialogTitle>

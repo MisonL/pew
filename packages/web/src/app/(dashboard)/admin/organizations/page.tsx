@@ -867,8 +867,9 @@ export default function AdminOrganizationsPage() {
       {!loading && (
         // Failed load ≠ empty list (same guard as teams; the banner above
         // already reported it) — the create form under "No organizations
-        // yet" invited duplicate creates against a live server.
-        error !== null ? null :
+        // yet" invited duplicate creates against a live server. A failed
+        // REVALIDATION keeps the cached rows under the banner.
+        error !== null && rows.length === 0 ? null :
         rows.length === 0 ? (
             <Empty
               title="No organizations yet. Create one to get started."

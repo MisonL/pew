@@ -156,14 +156,22 @@ export function useSeasonLeaderboard(
         // Remember the failure: rendering "No members to display" for a team
         // whose member request 500'd is a lie the user cannot tell apart from
         // an actually empty team. The row offers a retry instead.
-        setFailedTeamIds((prev) => new Set(prev).add(teamId));
+        //
+        // Season-guarded like the success branch: after switching from
+        // season A to B, A's failure must not mark B's same team as failed.
+        if (requestedSeasonRef.current === requestedSeason) {
+          setFailedTeamIds((prev) => new Set(prev).add(teamId));
+        }
       } finally {
         loadingTeamIdsRef.current.delete(teamId);
-        setLoadingTeamIds((prev) => {
-          const next = new Set(prev);
-          next.delete(teamId);
-          return next;
-        });
+        // …and A's completion must not clear B's in-flight loading marker.
+        if (requestedSeasonRef.current === requestedSeason) {
+          setLoadingTeamIds((prev) => {
+            const next = new Set(prev);
+            next.delete(teamId);
+            return next;
+          });
+        }
       }
     },
     [seasonIdOrSlug, membersByTeam],
