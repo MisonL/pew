@@ -41,8 +41,11 @@ export function shellArg(value: string): string {
  * returns null and the installer reports the hook as unsupported instead of
  * writing a command that would break. (`$` and backticks are inert in cmd.exe.)
  */
-export function hookCommandArg(value: string): string | null {
-  if (process.platform === "win32") {
+export function hookCommandArg(
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (platform === "win32") {
     if (/["%]/.test(value)) return null;
     return `"${value}"`;
   }
