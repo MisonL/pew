@@ -3107,6 +3107,60 @@ describe("executeSync", () => {
     expect(r2.totalDeltas).toBe(0);
   });
 
+  it("marks a DB source known when a full scan carried its rows after a failure", async () => {
+    // A full scan whose DB read throws keeps the source's old queue rows but
+    // leaves no cursor, and the cursor-loss check only fires while the source
+    // is in knownDbSources. Without the mark the next incremental run read
+    // from a zero baseline and SUMmed it onto the carried row.
+    const rows = [
+      { id: "ses-h1", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const dbDir = join(dataDir, "hermes");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "state.db");
+    await writeFile(dbPath, "dummy");
+    await executeSync({ stateDir, hermesDbPath: dbPath, openHermesDb: mockOpenHermesDb(rows) });
+
+    // Lose every cursor, then fail the DB read: the scan is full and the
+    // source's prior rows are carried.
+    await rm(join(stateDir, "cursors.json"), { force: true });
+    // The opener is also probed when the driver is built, so the handle
+    // exists and it is the read that fails.
+    const failing = (_dbPath: string) => ({
+      querySessions: () => {
+        throw new Error("Simulated read failure");
+      },
+      close: () => {},
+    });
+    const warnings: string[] = [];
+    await executeSync({
+      stateDir,
+      hermesDbPath: dbPath,
+      openHermesDb: failing,
+      onProgress: (event) => {
+        if (event.phase === "warn" && event.message) warnings.push(event.message);
+      },
+    });
+    expect(warnings.some((m) => m.includes("Simulated read failure"))).toBe(true);
+
+    const cursors = JSON.parse(await readFile(join(stateDir, "cursors.json"), "utf-8")) as {
+      knownDbSources?: Record<string, true>;
+    };
+    expect(cursors.knownDbSources?.["hermesSqlite:default"]).toBe(true);
+
+    // The next run takes the replay (a replace), not a zero-baseline SUM.
+    const next = await executeSync({
+      stateDir,
+      hermesDbPath: dbPath,
+      openHermesDb: mockOpenHermesDb(rows),
+    });
+    const totalInput = (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+    expect(totalInput).toBe(5000); // not 10000
+    expect(next.sources.hermes).toBe(1);
+  });
+
   it("should warn when Hermes DB exists but openHermesDb is not provided", async () => {
     const dbDir = join(dataDir, "hermes");
     await mkdir(dbDir, { recursive: true });
