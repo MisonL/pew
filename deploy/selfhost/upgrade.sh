@@ -45,14 +45,16 @@ Usage: bash upgrade.sh [--dry-run] [--skip-backup]
 Environment:
   PEW_UPGRADE_HEALTH_TIMEOUT_S  Seconds to wait for the web healthcheck (default 300).
   PEW_UPGRADE_NO_RESTART=1      Build and verify labels, leave containers running.
+                                Rollback tags are not touched in this mode.
   PEW_UPGRADE_ALLOW_DIRTY=1     Proceed despite uncommitted changes (the OCI
                                 revision label then does not describe the tree).
   PEW_BACKUP_DIR                Backup target directory (default ~/pew-backups).
   PEW_BACKUP_LOCK               flock path shared with the backup cron job.
 
-Before the build, the current pew-selfhost:local and pew:standalone images are
-tagged as *.previous with pure `docker tag` operations (no image is rebuilt),
-so the README rollback sequence has the old image to restore.
+Before a restarting build, the current pew-selfhost:local and pew:standalone
+images are tagged as *.previous with pure `docker tag` operations (no image is
+rebuilt), so the README
+rollback sequence has the old image to restore.
 USAGE
 }
 
@@ -195,18 +197,30 @@ if [ "$SKIP_BACKUP" -eq 0 ]; then
   fi
 fi
 
-echo "==> tagging the current images for rollback"
 # The README rollback runbook restores pew-selfhost:previous /
-# pew:standalone.previous, but only ever told the operator to tag them by hand
-# before building — nobody running this one-shot script did, so there was no
-# previous image to roll back to. Pure `docker tag` (no rebuild); a first-ever
-# install simply has nothing to tag.
-for pair in "pew-selfhost:local pew-selfhost:previous" "pew:standalone pew:standalone.previous"; do
-  set -- $pair
-  if run docker image inspect --raw "$1" >/dev/null 2>&1; then
-    run docker tag "$1" "$2"
-  fi
-done
+# pew:standalone.previous. Pure `docker tag` (no rebuild); a first-ever
+# install simply has nothing to tag. `--format '{{.Id}}'` is the existence
+# probe — `--raw` belongs to buildx's imagetools and exits 125 here, which the
+# `if` swallowed so no tag was ever created.
+#
+# Done only by a restarting upgrade, and never over an existing rollback tag:
+# a --no-restart pre-warm builds new images over `:local` while the containers
+# keep running the old ones, so tagging there would point `:previous` at the
+# pre-warm build and a later rollback would restore the new code.
+tag_for_rollback() {
+  for pair in "pew-selfhost:local pew-selfhost:previous" "pew:standalone pew:standalone.previous"; do
+    set -- $pair
+    if run docker image inspect "$1" >/dev/null 2>&1; then
+      run docker tag "$1" "$2"
+    fi
+  done
+}
+if [ "${PEW_UPGRADE_NO_RESTART:-0}" = "1" ]; then
+  echo "==> pre-warm build: leaving the rollback tags alone (containers keep running the current images)"
+else
+  echo "==> tagging the current images for rollback"
+  tag_for_rollback
+fi
 
 echo "==> building images (revision $REVISION, version $VERSION)"
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -235,6 +249,13 @@ verify_built_image() {
   built_version=$(docker image inspect "$WEB_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.version"}}' 2>/dev/null || true)
   if [ "$built_version" != "$VERSION" ]; then
     echo "upgrade.sh: built image '$WEB_IMAGE' version is '${built_version:-<empty>}', expected '$VERSION'" >&2
+    exit 1
+  fi
+  # The migrate service builds its own image from the same args; provenance
+  # here must not silently cover only half the stack.
+  selfhost_revision=$(docker image inspect pew-selfhost:local --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)
+  if [ "$selfhost_revision" != "$REVISION" ]; then
+    echo "upgrade.sh: built image 'pew-selfhost:local' revision is '${selfhost_revision:-<empty>}', expected '$REVISION'" >&2
     exit 1
   fi
 }

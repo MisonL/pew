@@ -867,8 +867,10 @@ docker compose up -d
 
 以上步骤已封装成 `bash upgrade.sh`（推荐使用）：它会备份 rqlite 到 `~/pew-backups/`、带 provenance 参数构建、重启、等待 web healthy，**并校验运行中镜像的 `org.opencontainers.image.revision` 标签等于仓库 HEAD**，不等就非零退出。漏掉构建参数时镜像照样能起、healthy 也能过，只有 label 是空的——这是脚本存在的主要理由。它还拒绝在 `RQLITE_USERNAME` 已配而 `.rqlite-auth.json` 缺失时执行，并对非 0600 的 `.env` 告警。
 
+它还拒绝在仓库有未提交改动时执行（`PEW_UPGRADE_ALLOW_DIRTY=1` 可显式放行，但此时 revision 标签不再描述所构建的树），并在 `compose up` **之前**校验刚构建两个镜像的 revision/version 标签。
+
 - `--skip-backup` 跳过备份；`--dry-run` 只打印将执行的命令。
-- `PEW_UPGRADE_NO_RESTART=1` 只构建不重启（用于提前预热镜像）。该模式仍会校验刚构建镜像的 revision/version 标签，标签不对同样非零退出；它不碰运行中的容器。
+- `PEW_UPGRADE_NO_RESTART=1` 只构建不重启（用于提前预热镜像）。该模式仍会校验刚构建镜像的 revision/version 标签，标签不对同样非零退出；它不碰运行中的容器，**也不打回滚标签**（预热会把 `:local` 换成新镜像，此时标 `:previous` 会让回滚恢复到预热的新代码）。
 - 需要宿主上 git 与 node 可用（脚本用它们解析 revision 与 version）。
 - E2E 相关（仅在跑本仓库质量门时有用）：`PEW_E2E_BINDINGS_TIMEOUT_MS` 控制
   本地 D1/KV 绑定进程的**启动**上限（默认 1800s，足够宽松，一般不需要设；
@@ -892,8 +894,11 @@ docker compose up -d
   （凭据条目数组格式自 8.x 起稳定，跨大版本升级后先在测试实例验证一遍
   「自检三步」再动生产）。
 - 升级后跑一次 `verify-migrations.ts` 对账表/索引计数（rqlite 未发布宿主端口，用「验证」小节的 `docker compose exec d1-http` 形态，不要在宿主直接 `bun run`）。
-- **应用回滚**：迁移只进不退（`_migrations` 无 down migration），回滚前先备份 `.db`。在
-  `docker compose build` 之前给**两个镜像**都打旧标签——
+- **应用回滚**：迁移只进不退（`_migrations` 无 down migration），回滚前先备份 `.db`。
+  重启式 `upgrade.sh` 会在构建前自动把当前的 `pew-selfhost:local` / `pew:standalone` 打为
+  `pew-selfhost:previous` / `pew:standalone.previous`，回滚前先核验它们存在：
+  `docker image inspect pew-selfhost:previous pew:standalone.previous`。
+  手工升级（不经过 `upgrade.sh`）需自己在 build 之前打这两个旧标签：
   `docker tag pew-selfhost:local pew-selfhost:previous && docker tag pew:standalone pew:standalone.previous`；
   回滚时两条都要恢复：
   `docker tag pew-selfhost:previous pew-selfhost:local && docker tag pew:standalone.previous pew:standalone && docker compose up -d`
