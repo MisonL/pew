@@ -570,6 +570,10 @@ capture all deltas while dramatically reducing the number of sync cycles.
 - Default cooldown: 5 minutes (300,000 ms), configurable via `CoordinatorOptions.cooldownMs`
 - `cooldownMs: 0` disables cooldown (always runs)
 - Missing/corrupted `last-success.json` → no cooldown (treat as first run ever)
+- A cycle skipped because another process holds `state.lock` reports
+  `{ skippedSync: true, skippedReason: "state-lock-busy" }` and re-appends the
+  pending signal, so the trigger that started it is not consumed by a run that
+  did no work (round 64).
 
 **Trailing-edge guarantee:**
 
