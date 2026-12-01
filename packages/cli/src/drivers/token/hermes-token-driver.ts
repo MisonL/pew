@@ -35,11 +35,12 @@ export interface HermesSqliteTokenDriverOpts {
 
 export function createHermesSqliteTokenDriver(
   opts: HermesSqliteTokenDriverOpts,
-): DbTokenDriver<HermesSqliteCursor> & { dbKey: string } {
+): DbTokenDriver<HermesSqliteCursor> & { dbKey: string; dbPath: string } {
   return {
     kind: "db",
     source: "hermes",
     dbKey: opts.dbKey,
+    dbPath: opts.dbPath,
 
     async run(
       prevCursor: HermesSqliteCursor | undefined,

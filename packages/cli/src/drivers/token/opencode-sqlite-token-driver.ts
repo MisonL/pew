@@ -36,10 +36,11 @@ export interface OpenCodeSqliteTokenDriverOpts {
 
 export function createOpenCodeSqliteTokenDriver(
   opts: OpenCodeSqliteTokenDriverOpts,
-): DbTokenDriver<OpenCodeSqliteCursor> {
+): DbTokenDriver<OpenCodeSqliteCursor> & { dbPath: string } {
   return {
     kind: "db",
     source: "opencode",
+    dbPath: opts.dbPath,
 
     async run(
       prevCursor: OpenCodeSqliteCursor | undefined,
