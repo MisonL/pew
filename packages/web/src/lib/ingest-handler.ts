@@ -99,11 +99,13 @@ export interface IngestHandlerConfig<T> {
   retiredAcknowledgment?: (record: unknown) => AccountingAck | null;
   /**
    * Receipt field naming: token/evidence routes let the Worker report dropped
-   * revoked-device records under `dropped_devices`; session routes keep the
-   * legacy `{ ingested }` shape. When set, the Worker response body is passed
-   * through so a drop is not reported as a successful write.
+   * revoked-device records under `dropped_devices`, and session routes let it
+   * name keys another source owns under `refused_session_keys`. When set, the
+   * Worker response body is passed through so a drop or refusal is not
+   * reported as a successful write — the CLI keeps exactly those records
+   * pending and skips compaction.
    */
-  receiptName?: "dropped_devices";
+  receiptName?: "dropped_devices" | "refused_session_keys";
 }
 
 // ---------------------------------------------------------------------------

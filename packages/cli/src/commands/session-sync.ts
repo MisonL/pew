@@ -439,6 +439,19 @@ async function sessionSyncLocked(
   // used by token sync (sync.ts).
   if (deduped.length > 0) {
     await queue.appendBatch(deduped);
+    // Keep the queue's upload pending set in step with what just arrived.
+    // The uploader treats a persisted dirtyKeys field as authoritative, and
+    // only a server refusal ever created that field for sessions — after the
+    // retry cleared it, every later session was filtered out of an empty set
+    // and never uploaded (while compaction kept discarding them). Token sync
+    // maintains the same set from its commit step.
+    //
+    // A legacy state file (no dirtyKeys field) can still hold un-uploaded
+    // rows beyond its offset, so the first keyed run adopts the whole queue;
+    // from then on the union only grows by the newly appended keys.
+    const pending = await queue.loadDirtyKeys();
+    const keys = pending ?? (await queue.readFromOffset(0)).records.map((r) => r.session_key);
+    await queue.saveDirtyKeys([...new Set([...keys, ...deduped.map((r) => r.session_key)])].sort());
   }
 
   // ---------- Save cursor state AFTER queue ----------

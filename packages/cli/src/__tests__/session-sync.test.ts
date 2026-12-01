@@ -563,6 +563,82 @@ describe("executeSessionSync", () => {
     expect(sharedRecords).toHaveLength(1);
   });
 
+  // ----- Upload pending set -----
+
+  it("records appended session keys in the upload pending set", async () => {
+    // The uploader treats a persisted dirtyKeys field as the authoritative
+    // pending set. Without this, one refused-key receipt created that field
+    // with a single key; after the retry cleared it, later sessions were
+    // never uploaded (the engine's empty-set short circuit) and compaction
+    // could discard them.
+    const claudeDir = join(dataDir, ".claude", "projects", "proj-a");
+    await mkdir(claudeDir, { recursive: true });
+    await writeFile(
+      join(claudeDir, "session.jsonl"),
+      `${[claudeUserLine("2026-03-07T10:00:00.000Z"), claudeAssistantLine("2026-03-07T10:05:00.000Z")].join("\n")}\n`,
+    );
+
+    await executeSessionSync({ stateDir, claudeDir: join(dataDir, ".claude") });
+
+    const queue = new SessionQueue(stateDir);
+    const firstPending = await queue.loadDirtyKeys();
+    const firstKey = (await readSessionQueue(stateDir))[0]!.session_key;
+    expect(firstPending).toEqual([firstKey]);
+
+    // Simulate a fully accepted upload: the pending set empties, then a new
+    // session arrives on the next sync and must re-enter the pending set.
+    await queue.saveDirtyKeys([]);
+    const projB = join(dataDir, ".claude", "projects", "proj-b");
+    await mkdir(projB, { recursive: true });
+    await writeFile(
+      join(projB, "session.jsonl"),
+      `${[claudeUserLine("2026-03-08T10:00:00.000Z", "ses-002"), claudeAssistantLine("2026-03-08T10:05:00.000Z", "ses-002")].join("\n")}\n`,
+    );
+
+    await executeSessionSync({ stateDir, claudeDir: join(dataDir, ".claude") });
+
+    const secondKey = (await readSessionQueue(stateDir))
+      .map((r) => r.session_key)
+      .find((key) => key !== firstKey)!;
+    expect(await queue.loadDirtyKeys()).toEqual([secondKey]);
+  });
+
+  it("seeds a legacy queue's full backlog into the pending set", async () => {
+    // A queue written before this change has no dirtyKeys field and may hold
+    // un-uploaded rows beyond the offset. Seeding only the newly appended key
+    // would leave that backlog filtered out forever, so the first keyed sync
+    // adopts everything currently in the queue.
+    const legacy = {
+      session_key: "claude-code:legacy-backlog",
+      source: "claude-code",
+      kind: "human",
+      started_at: "2026-03-01T10:00:00.000Z",
+      last_message_at: "2026-03-01T10:05:00.000Z",
+      duration_seconds: 300,
+      user_messages: 1,
+      assistant_messages: 1,
+      total_messages: 2,
+      project_ref: null,
+      model: "claude-sonnet-4-20250514",
+      snapshot_at: "2026-03-01T10:05:00.000Z",
+    } satisfies SessionQueueRecord;
+    await mkdir(stateDir, { recursive: true });
+    await writeFile(join(stateDir, "session-queue.jsonl"), `${JSON.stringify(legacy)}\n`);
+
+    const claudeDir = join(dataDir, ".claude", "projects", "proj-a");
+    await mkdir(claudeDir, { recursive: true });
+    await writeFile(
+      join(claudeDir, "session.jsonl"),
+      `${[claudeUserLine("2026-03-07T10:00:00.000Z"), claudeAssistantLine("2026-03-07T10:05:00.000Z")].join("\n")}\n`,
+    );
+
+    await executeSessionSync({ stateDir, claudeDir: join(dataDir, ".claude") });
+
+    const pending = await new SessionQueue(stateDir).loadDirtyKeys();
+    expect(pending).toContain("claude-code:legacy-backlog");
+    expect(pending!.length).toBeGreaterThanOrEqual(2);
+  });
+
   // ----- Snapshot → QueueRecord field mapping -----
 
   it("should convert snapshot fields to snake_case queue record fields", async () => {
