@@ -141,17 +141,21 @@ export default function OrganizationsPage() {
           next.set(orgId, { joined: action === "join", delta: action === "join" ? 1 : -1 });
           return next;
         });
-        // Drop this org's override as soon as BOTH lists come back, and only
-        // this org's: another org's in-flight override stays.
+        // Drop this org's override once BOTH lists come back, and only this
+        // org's: another org's in-flight override stays. A failed refresh
+        // keeps the optimistic state — the write succeeded, so falling back
+        // to the stale list would show "Join" for an organization the user
+        // just joined — and says so instead of failing silently.
         try {
           await Promise.all([mutateAll(), mutateMine()]);
-        } finally {
           setOverrides((prev) => {
             if (!prev.has(orgId)) return prev;
             const next = new Map(prev);
             next.delete(orgId);
             return next;
           });
+        } catch {
+          setActionError("The change was saved, but refreshing the list failed — reload to see the current state");
         }
       }
     } catch (err) {

@@ -310,8 +310,14 @@ Response: { "ingested": 50, "dropped_devices": [] }
 
 `ingested` counts only rows that actually applied, and `dropped_devices`
 names revoked devices whose records the device guard discarded — the CLI
-keeps exactly those records pending instead of clearing them. Session
-uploads carry no device id and are unaffected.
+keeps exactly those records pending instead of clearing them.
+
+Session uploads (`/api/ingest/sessions`) carry no device id, but answer with
+their own receipt: `{ "ingested": N, "refused_session_keys": [...] }`.
+`session_records` is keyed by user + session_key, and the upsert guard
+refuses a key another source already owns; the refused keys are named so the
+CLI keeps exactly those snapshots pending and skips compaction. The Next.js
+layer passes the Worker's receipt through unchanged.
 
 Pre-upload, `aggregateRecords()` merges any `QueueRecord`s sharing the same
 `(source, model, hour_start)` key by summing all token fields.

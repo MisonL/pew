@@ -36,7 +36,7 @@ export async function GET(request: Request) {
       return privateJson({ rows: [] });
     }
     console.error("Failed to load invite codes:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to load invite codes" },
       { status: 500 }
     );
@@ -58,13 +58,13 @@ export async function POST(request: Request) {
   const count = typeof parsed.body.count === "number" ? parsed.body.count : 1;
 
   if (!Number.isInteger(count) || count < 1) {
-    return NextResponse.json(
+    return privateJson(
       { error: "count must be a positive integer" },
       { status: 400 }
     );
   }
   if (count > 20) {
-    return NextResponse.json(
+    return privateJson(
       { error: "count must be at most 20" },
       { status: 400 }
     );
@@ -112,7 +112,7 @@ export async function POST(request: Request) {
     return privateJson({ codes }, { status: 201 });
   } catch (err) {
     console.error("Failed to generate invite codes:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to generate invite codes" },
       { status: 500 }
     );
@@ -132,7 +132,7 @@ export async function DELETE(request: Request) {
   const url = new URL(request.url);
   const idStr = url.searchParams.get("id");
   if (!idStr) {
-    return NextResponse.json(
+    return privateJson(
       { error: "id query parameter is required" },
       { status: 400 }
     );
@@ -166,13 +166,13 @@ export async function DELETE(request: Request) {
     }
 
     // Row exists but DELETE didn't match — it's a fully consumed code
-    return NextResponse.json(
+    return privateJson(
       { error: "Cannot delete a used invite code" },
       { status: 409 }
     );
   } catch (err) {
     console.error("Failed to delete invite code:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to delete invite code" },
       { status: 500 }
     );

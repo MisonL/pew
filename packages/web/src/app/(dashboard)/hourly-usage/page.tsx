@@ -359,8 +359,11 @@ export default function RecentPage() {
   // refetch storm; the 60s tick mirrors admin/seasons.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(id);
+    // window.* pins the DOM timer type: a bare setInterval in a component
+    // that also types a Node timer resolves to the Node overload, whose id is
+    // not what clearInterval cancels.
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
   }, []);
   const recentWindow = useMemo(() => trailingHoursWindow(72, now), [now]);
   const recentFrom = recentWindow.from;

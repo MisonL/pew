@@ -163,9 +163,12 @@ export function useSeasonLeaderboard(
           setFailedTeamIds((prev) => new Set(prev).add(teamId));
         }
       } finally {
-        loadingTeamIdsRef.current.delete(teamId);
-        // …and A's completion must not clear B's in-flight loading marker.
+        // Both the ref and the state belong to the season that started the
+        // request: A's completion must not clear B's in-flight marker (the
+        // loading guard is keyed by teamId alone, so B's fetch for the same
+        // team would then start a second request).
         if (requestedSeasonRef.current === requestedSeason) {
+          loadingTeamIdsRef.current.delete(teamId);
           setLoadingTeamIds((prev) => {
             const next = new Set(prev);
             next.delete(teamId);

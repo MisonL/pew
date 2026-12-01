@@ -441,6 +441,12 @@ export const AUTHENTICATED_READ_RATE_LIMIT: RateLimitConfig = {
  * anonymous flood is answered (and limited) by the auth path itself.
  */
 export function checkAuthenticatedReadRateLimit(userId: string): Response | null {
+  // No shared bucket for a missing id: `read:user:` would make every such
+  // caller spend one budget. The callers resolve the user first; this is a
+  // guard against a future one that does not.
+  if (!userId) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const result = inMemoryRateLimiter.check(`read:user:${userId}`, AUTHENTICATED_READ_RATE_LIMIT);
   if (result.allowed) return null;
   return Response.json(

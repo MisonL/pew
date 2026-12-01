@@ -37,7 +37,7 @@ export async function GET(request: Request) {
       return privateJson({ organizations: [] });
     }
     console.error("Failed to list organizations:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to list organizations" },
       { status: 500 }
     );

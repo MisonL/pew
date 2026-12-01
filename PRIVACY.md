@@ -74,6 +74,7 @@ This is standard OAuth data required for authentication.
 | Upload queues | `~/.config/pew/queue.jsonl`, `session-queue.jsonl`, `evidence-queue.jsonl`, `accounting-queue.jsonl` (each with a `.state.json`) |
 | API key | `~/.config/pew/config.json` (host-scoped files for self-hosted instances) |
 | Device id and crash journal | `~/.config/pew/device.json`, `sync-commit.json`, `state.lock` |
+| Notifier state | `~/.config/pew/notify.signal`, `runs/`, `last-run.json`, `last-success.json`, `sync.lock` |
 
 Cursor files contain absolute file paths (needed to track read progress), but this data **never leaves your device**.
 

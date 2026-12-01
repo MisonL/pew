@@ -12,6 +12,7 @@
  * password-reset token (see auth-helpers.ts on why admin routes differ).
  */
 
+import { privateJson } from "@/lib/private-json";
 import { NextResponse } from "next/server";
 import { resolveUser } from "@/lib/auth-helpers";
 import { getDbWrite } from "@/lib/db";
@@ -99,7 +100,9 @@ export async function POST(request: Request) {
     // Old codes will expire naturally (5 minutes) and each code can
     // only be used once, so having multiple valid codes is safe.
 
-    return NextResponse.json({
+    // The body carries a one-time CLI login code; without an explicit header
+    // a heuristic cache may keep it.
+    return privateJson({
       code,
       expires_at: expiresAt,
     });

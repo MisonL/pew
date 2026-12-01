@@ -78,7 +78,7 @@ export async function GET(request: Request) {
       );
     }
     console.error("Failed to list seasons:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to list seasons" },
       { status: 500 }
     );
@@ -127,7 +127,7 @@ export async function POST(request: Request) {
 
   // Validate name
   if (!name || typeof name !== "string" || name.length < 1 || name.length > 64) {
-    return NextResponse.json(
+    return privateJson(
       { error: "name must be 1-64 characters" },
       { status: 400 }
     );
@@ -135,7 +135,7 @@ export async function POST(request: Request) {
 
   // Validate slug
   if (!slug || typeof slug !== "string" || !SLUG_RE.test(slug)) {
-    return NextResponse.json(
+    return privateJson(
       { error: "slug must be 1-32 lowercase alphanumeric or hyphens" },
       { status: 400 }
     );
@@ -143,19 +143,19 @@ export async function POST(request: Request) {
 
   // Validate dates
   if (!start_date || typeof start_date !== "string" || !isValidDatetime(start_date)) {
-    return NextResponse.json(
+    return privateJson(
       { error: "start_date must be ISO 8601 UTC format (YYYY-MM-DDTHH:mmZ)" },
       { status: 400 }
     );
   }
   if (!end_date || typeof end_date !== "string" || !isValidDatetime(end_date)) {
-    return NextResponse.json(
+    return privateJson(
       { error: "end_date must be ISO 8601 UTC format (YYYY-MM-DDTHH:mmZ)" },
       { status: 400 }
     );
   }
   if (new Date(end_date).getTime() < new Date(start_date).getTime()) {
-    return NextResponse.json(
+    return privateJson(
       { error: "end_date must be >= start_date" },
       { status: 400 }
     );
@@ -251,7 +251,7 @@ export async function POST(request: Request) {
       );
     }
     console.error("Failed to create season:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to create season" },
       { status: 500 }
     );

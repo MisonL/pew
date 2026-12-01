@@ -465,7 +465,7 @@ function AuthCodeModal({
   // snapped back with no code, no message, nothing to retry from.
   const [codeError, setCodeError] = useState<string | null>(null);
 
-  const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const countdownRef = useRef<number | null>(null);
   const restoreFocus = useRestoreDialogFocus(open);
 
   // Reset state when modal closes — render-time update pattern.
@@ -492,19 +492,19 @@ function AuthCodeModal({
       if (remaining === 0) {
         setAuthCode(null);
         setAuthCodeExpiresAt(null);
-        if (countdownRef.current) {
-          clearInterval(countdownRef.current);
+        if (countdownRef.current !== null) {
+          window.clearInterval(countdownRef.current);
           countdownRef.current = null;
         }
       }
     };
 
     updateRemaining();
-    countdownRef.current = setInterval(updateRemaining, 1000);
+    countdownRef.current = window.setInterval(updateRemaining, 1000);
 
     return () => {
-      if (countdownRef.current) {
-        clearInterval(countdownRef.current);
+      if (countdownRef.current !== null) {
+        window.clearInterval(countdownRef.current);
         countdownRef.current = null;
       }
     };
