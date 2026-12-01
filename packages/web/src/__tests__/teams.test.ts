@@ -131,6 +131,11 @@ describe("GET /api/teams", () => {
 
     expect(res.status).toBe(200);
     expect(body.teams).toHaveLength(1);
+    // The admin's own role rides along, so the page does not compare
+    // created_by for a team the admin is not a member of.
+    expect(
+      (mockDbRead as unknown as { listAllTeams: ReturnType<typeof vi.fn> }).listAllTeams,
+    ).toHaveBeenCalledWith("admin-1");
     // Admin can see invite_code
     expect(body.teams[0].invite_code).toBe("secret");
     expect(body.teams[0].logoUrl).toBe("https://example.com/logo.png");

@@ -143,12 +143,12 @@ async function handleListSessions(
 
   if (req.fromDate) {
     conditions.push("started_at >= ?");
-    params.push(req.fromDate);
+    params.push(normalizeWindowDate(req.fromDate) ?? req.fromDate);
   }
 
   if (req.toDate) {
     conditions.push("started_at < ?");
-    params.push(req.toDate);
+    params.push(normalizeWindowDate(req.toDate) ?? req.toDate);
   }
 
   // started_at is second-precision and not unique; the id tiebreaker keeps
@@ -180,12 +180,12 @@ async function handleGetSessionStats(
 
   if (req.fromDate) {
     conditions.push("started_at >= ?");
-    params.push(req.fromDate);
+    params.push(normalizeWindowDate(req.fromDate) ?? req.fromDate);
   }
 
   if (req.toDate) {
     conditions.push("started_at < ?");
-    params.push(req.toDate);
+    params.push(normalizeWindowDate(req.toDate) ?? req.toDate);
   }
 
   const sql = `SELECT
@@ -219,12 +219,12 @@ async function handleCountSessions(
 
   if (req.fromDate) {
     conditions.push("started_at >= ?");
-    params.push(req.fromDate);
+    params.push(normalizeWindowDate(req.fromDate) ?? req.fromDate);
   }
 
   if (req.toDate) {
     conditions.push("started_at < ?");
-    params.push(req.toDate);
+    params.push(normalizeWindowDate(req.toDate) ?? req.toDate);
   }
 
   const sql = `SELECT COUNT(*) AS count FROM session_records WHERE ${conditions.join(" AND ")}`;

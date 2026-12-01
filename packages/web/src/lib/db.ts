@@ -246,7 +246,7 @@ export interface DbRead {
   listTeamsForUser(userId: string): Promise<TeamRow[]>;
 
   /** List all teams (admin only) */
-  listAllTeams(): Promise<TeamRow[]>;
+  listAllTeams(userId: string): Promise<TeamRow[]>;
 
   /** Check if team slug exists */
   checkTeamSlugExists(slug: string): Promise<boolean>;

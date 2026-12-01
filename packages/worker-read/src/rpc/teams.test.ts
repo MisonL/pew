@@ -576,19 +576,28 @@ describe("teams RPC handlers", () => {
         { id: "t2", name: "B", slug: "b", invite_code: "i2", created_by: "u2", created_at: "2026-01-01", logo_url: null, member_count: 1 },
       ];
       db.all.mockResolvedValue({ results: rows });
-      const req: ListAllTeamsRequest = { method: "teams.listAll" };
+      const req: ListAllTeamsRequest = { method: "teams.listAll", userId: "admin" };
       const res = await handleTeamsRpc(req, db);
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ result: rows });
-      // No bind args required
+      // The requester's own membership role rides along per row, so the admin
+      // page does not fall back to created_by for teams it does not belong to.
       const sql = (db.prepare as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
       expect(sql).toContain("ORDER BY t.created_at DESC, t.id");
       expect(sql).toContain("member_count");
+      expect(sql).toContain("LEFT JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = ?");
+      expect(db.bind).toHaveBeenCalledWith("admin");
+    });
+
+    it("rejects a request without the requester id", async () => {
+      const req = { method: "teams.listAll" } as ListAllTeamsRequest;
+      expect((await handleTeamsRpc(req, db)).status).toBe(400);
+      expect(db.prepare).not.toHaveBeenCalled();
     });
 
     it("should return empty array when no teams", async () => {
       db.all.mockResolvedValue({ results: [] });
-      const req: ListAllTeamsRequest = { method: "teams.listAll" };
+      const req: ListAllTeamsRequest = { method: "teams.listAll", userId: "admin" };
       expect(await (await handleTeamsRpc(req, db)).json()).toEqual({ result: [] });
     });
   });

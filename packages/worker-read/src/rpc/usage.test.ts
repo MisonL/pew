@@ -66,6 +66,33 @@ describe("usage RPC handlers", () => {
       expect(body).toEqual({ result: mockRecords });
     });
 
+    it("canonicalizes bare day bounds before binding them", async () => {
+      db.all.mockResolvedValue({ results: [] });
+      const request: GetUsageRequest = {
+        method: "usage.get",
+        userId: "u1",
+        fromDate: "2026-04-01",
+        toDate: "2026-04-02",
+      };
+
+      await handleUsageRpc(request, db);
+
+      expect(db.bind).toHaveBeenCalledWith(
+        "u1", "2026-04-01T00:00:00.000Z", "2026-04-02T00:00:00.000Z",
+      );
+    });
+
+    it("rejects a non-string date bound instead of binding it to SQL", async () => {
+      const res = await handleUsageRpc({
+        method: "usage.get",
+        userId: "u1",
+        fromDate: 42,
+        toDate: "2026-04-02T00:00:00Z",
+      } as unknown as GetUsageRequest, db);
+      expect(res.status).toBe(400);
+      expect(db.prepare).not.toHaveBeenCalled();
+    });
+
     it("should support day granularity", async () => {
       db.all.mockResolvedValue({ results: [] });
 

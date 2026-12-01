@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { publicDisplayName } from "@/lib/public-name";
 import {
   Calendar,
   ArrowLeft,
@@ -84,6 +85,11 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
     includeRecords: false,
   });
 
+  // Older rows stored the email as the display name. The metadata route
+  // already treats an email-shaped name as absent; the page body must not
+  // put it back on screen.
+  const displayName = user ? publicDisplayName(user.nickname, user.name) : null;
+
   // 404
   if (notFound) {
     return (
@@ -159,15 +165,15 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
               <div className="flex items-center gap-4">
                 <Avatar className="h-16 w-16">
                   {user.image && (
-                    <AvatarImage src={user.image} alt={user.name ?? slug} />
+                    <AvatarImage src={user.image} alt={displayName ?? slug} />
                   )}
                   <AvatarFallback className="text-lg bg-primary text-primary-foreground">
-                    {(user.name ?? slug)[0]?.toUpperCase() ?? "?"}
+                    {(displayName ?? slug)[0]?.toUpperCase() ?? "?"}
                   </AvatarFallback>
                 </Avatar>
                 <div>
                   <h2 className="text-2xl font-bold font-display text-foreground">
-                    {user.name ?? slug}
+                    {displayName ?? slug}
                   </h2>
                   <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <Calendar className="h-3.5 w-3.5" />

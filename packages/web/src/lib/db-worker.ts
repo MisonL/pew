@@ -447,8 +447,8 @@ export function createWorkerDbRead(): DbRead {
       return rpc<TeamRow[]>({ method: "teams.listForUser", userId });
     },
 
-    async listAllTeams(): Promise<TeamRow[]> {
-      return rpc<TeamRow[]>({ method: "teams.listAll" });
+    async listAllTeams(userId: string): Promise<TeamRow[]> {
+      return rpc<TeamRow[]>({ method: "teams.listAll", userId });
     },
 
     async checkTeamSlugExists(slug: string): Promise<boolean> {

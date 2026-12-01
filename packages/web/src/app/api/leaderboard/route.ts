@@ -18,6 +18,7 @@
  * Anonymous requests with scope params are silently downgraded to global.
  */
 
+import { publicDisplayName } from "@/lib/public-name";
 import { MAX_STRING_LENGTH, VALID_SOURCES } from "@pew/core";
 import { NextResponse } from "next/server";
 import { getDbRead } from "@/lib/db";
@@ -211,7 +212,7 @@ export async function GET(request: Request) {
         rank: offset + index + 1,
         user: {
           id: row.user_id,
-          name: row.nickname ?? row.name,
+          name: publicDisplayName(row.nickname, row.name),
           image: row.image,
           slug: row.slug,
         },

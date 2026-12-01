@@ -363,6 +363,91 @@ describe("executeSync", () => {
     expect(r2.totalRecords).toBe(0);
   });
 
+  it("does not replay the same failing file on every run", async () => {
+    // The carried-rows marker routes the next incremental run through a
+    // clear-and-rescan. When the rescan cannot read the file either, the
+    // marker comes back and the pair would repeat on every sync. The deferral
+    // window skips an unchanged failing file after one paid rescan; the
+    // queue keeps its carried rows (no SUM, no wipe) until it changes.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-03-07T12:00:00Z"));
+      const claudeRoot = join(dataDir, ".claude");
+      const goodDir = join(claudeRoot, "projects", "proj-good");
+      const badDir = join(claudeRoot, "projects", "proj-bad");
+      await mkdir(goodDir, { recursive: true });
+      await mkdir(badDir, { recursive: true });
+      // The healthy file keeps `files` non-empty, so later runs are
+      // incremental (a run with no cursor at all is a full scan again).
+      await writeFile(
+        join(goodDir, "session.jsonl"),
+        `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`,
+      );
+      const badFile = join(badDir, "session.jsonl");
+      await writeFile(
+        badFile,
+        `${claudeLine("2026-03-07T10:30:00.000Z", 1000, 100)}\n`,
+      );
+      await executeSync({ stateDir, claudeDir: claudeRoot });
+      const inputOf = async () => {
+        const raw = await readFile(join(stateDir, "queue.jsonl"), "utf-8");
+        return raw.trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+          .reduce((sum, r) => sum + r.input_tokens, 0);
+      };
+      expect(await inputOf()).toBe(1400);
+
+      const claudeParser = await import("../parsers/claude.js");
+      const origParse = claudeParser.parseClaudeFile;
+      const spy = vi.spyOn(claudeParser, "parseClaudeFile").mockImplementation(
+        async (opts) => {
+          if (opts.filePath.includes("proj-bad")) throw new Error("Simulated parser explosion");
+          return origParse(opts);
+        },
+      );
+      const run = async () => {
+        const warnings: string[] = [];
+        await executeSync({
+          stateDir,
+          claudeDir: claudeRoot,
+          onProgress: (event) => {
+            if (event.phase === "warn" && event.message) warnings.push(event.message);
+          },
+        });
+        return warnings;
+      };
+      try {
+        // Lose the cursors: the next run is a full scan that carries the
+        // bad file's row; the run after it pays the clear-and-rescan.
+        await rm(join(stateDir, "cursors.json"), { force: true });
+        await run();
+        const replay = await run();
+        expect(replay.some((m) => m.includes("clearing cursors and restarting full scan"))).toBe(true);
+
+        // Seconds later, with the file unchanged: no third rescan.
+        vi.setSystemTime(new Date("2026-03-07T12:00:30Z"));
+        const skipped = await run();
+        expect(skipped.some((m) => m.includes("clearing cursors and restarting full scan"))).toBe(false);
+        expect(skipped.some((m) => m.includes("could not be re-read by a full scan"))).toBe(true);
+        // Carried row untouched — no SUM, no wipe.
+        expect(await inputOf()).toBe(1400);
+
+        // The file rotates to a new inode and parses again: the rescan is
+        // paid once and the queue replaces rather than doubles.
+        spy.mockRestore();
+        await replaceFileWithNewInode(
+          badFile,
+          `${claudeLine("2026-03-07T10:30:00.000Z", 1000, 100)}\n${claudeLine("2026-03-07T11:30:00.000Z", 500, 50)}\n`,
+        );
+        await run();
+        expect(await inputOf()).toBe(1900);
+      } finally {
+        spy.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("should aggregate multiple deltas into one bucket record", async () => {
     const claudeDir = join(dataDir, ".claude", "projects", "proj-a");
     await mkdir(claudeDir, { recursive: true });

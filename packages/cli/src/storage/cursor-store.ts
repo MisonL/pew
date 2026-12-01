@@ -131,8 +131,20 @@ function isHermesSqliteCursor(value: unknown): boolean {
  */
 export function reviveCursorState(state: Record<string, unknown>): CursorState | null {
   if (!isRecord(state.files)) return null;
-  for (const field of ["knownFilePaths", "knownDbSources", "dirMtimes", "hermesSqlite", "openCodeSqlite", "antigravity"] as const) {
+  for (const field of ["knownFilePaths", "knownDbSources", "replayDeferred", "dirMtimes", "hermesSqlite", "openCodeSqlite", "antigravity"] as const) {
     if (state[field] !== undefined && !isRecord(state[field])) return null;
+  }
+  if (state.replayDeferred !== undefined) {
+    // A corrupt entry here would either drop the deferral (an extra rescan)
+    // or throw on `.fingerprint`; discard the map, never the whole state —
+    // losing it only costs one more bounded rescan.
+    const cleaned: Record<string, { fingerprint: string; at: number }> = {};
+    for (const [path, entry] of Object.entries(state.replayDeferred as Record<string, unknown>)) {
+      if (isRecord(entry) && typeof entry.fingerprint === "string" && isFiniteNumber(entry.at)) {
+        cleaned[path] = { fingerprint: entry.fingerprint, at: entry.at as number };
+      }
+    }
+    state.replayDeferred = Object.keys(cleaned).length > 0 ? cleaned : undefined;
   }
   // The scan seeds ctx.codexScopeTotals / codexSeenUsageKeys from this map
   // before reading a single file; a non-iterable `usageKeys` aborted every
