@@ -106,6 +106,15 @@ case "$1 $2" in
     esac
     exit 0 ;;
   "image inspect")
+    # Model the real CLI's flag handling: an unknown flag exits 125. The old
+    # rollback-tag guard used 'docker image inspect --raw', which real Docker
+    # rejects, and a fake that accepted any argument hid the failure from
+    # every test.
+    case "\${3:-}" in
+      --format|--format=*|-f|-f=*|--size|-s|"") ;;
+      -*) echo "unknown flag: $3" >&2; exit 125 ;;
+      *) ;;
+    esac
     case "$*" in
       *"image.revision"*) echo ${JSON.stringify(opts.builtRevision ?? head)} ;;
       *"image.version"*) echo ${JSON.stringify(opts.builtVersion ?? "9.9.9")} ;;
@@ -365,7 +374,7 @@ describe("selfhost upgrade.sh", () => {
 
   it("tags the currently running images for rollback before rebuilding", async () => {
     const f = fixture({});
-    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1" });
+    const { code, out } = await f.run(["--skip-backup"]);
     expect(code, out).toBe(0);
     const argv = readFileSync(f.argvLog, "utf8");
     // The README rollback runbook restores these tags; the script has to
@@ -375,6 +384,19 @@ describe("selfhost upgrade.sh", () => {
     // …and the tag happens BEFORE the build, so the build's overwrite of
     // :local cannot lose the old image.
     expect(argv.indexOf("docker tag pew:standalone")).toBeLessThan(argv.indexOf("compose build"));
+  });
+
+  it("leaves the rollback tags alone during a pre-warm build", async () => {
+    // A --no-restart pre-warm builds new images over :local while the
+    // containers keep running the old ones. Tagging there would point
+    // :previous at the pre-warm build, so a later rollback would restore the
+    // new code instead of the running one.
+    const f = fixture({});
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1" });
+    expect(code, out).toBe(0);
+    const argv = existsSync(f.argvLog) ? readFileSync(f.argvLog, "utf8") : "";
+    expect(argv).not.toContain("docker tag");
+    expect(argv).toContain("compose build");
   });
 
   it("fails without restarting when the built image lacks provenance labels", async () => {

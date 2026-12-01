@@ -97,7 +97,10 @@ export default function SettingsPage() {
     setOrigin(window.location.origin);
   }, []);
   const profileUrl = profileIdentifier && origin ? `${origin}/u/${profileIdentifier}` : null;
-  const profileHostPrefix = origin ? `${origin.replace(/^https?:\/\//, "")}/u/` : "pew.md/u/";
+  // No hardcoded SaaS host while `origin` is still unset (first paint on a
+  // self-hosted instance): an empty addon reads as "your host", not as
+  // somebody else's domain.
+  const profileHostPrefix = origin ? `${origin.replace(/^https?:\/\//, "")}/u/` : "";
 
   // ---------------------------------------------------------------------------
   // Save settings

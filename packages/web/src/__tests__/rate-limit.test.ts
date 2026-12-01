@@ -4,6 +4,7 @@ import {
   getClientIp,
   clientIpKey,
   boundedIpKey,
+  checkAuthenticatedReadRateLimit,
   type RateLimitConfig,
 } from "@/lib/rate-limit";
 
@@ -135,6 +136,17 @@ describe("inMemoryRateLimiter", () => {
 // ---------------------------------------------------------------------------
 // getClientIp
 // ---------------------------------------------------------------------------
+
+describe("checkAuthenticatedReadRateLimit", () => {
+  it("refuses an empty user id instead of sharing one bucket", () => {
+    const res = checkAuthenticatedReadRateLimit("");
+    expect(res?.status).toBe(401);
+  });
+
+  it("allows a signed-in user", () => {
+    expect(checkAuthenticatedReadRateLimit("u-limiter-ok")).toBeNull();
+  });
+});
 
 describe("getClientIp", () => {
   it("returns LAST IP from x-forwarded-for (the entry our own proxy appended; earlier entries are client-controlled)", () => {

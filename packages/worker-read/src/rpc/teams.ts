@@ -10,7 +10,7 @@ import type {
   CountTeamMembersRequest, FindTeamByInviteCodeRequest, GetAppSettingRequest,
   GetTeamByIdRequest, GetTeamLogoUrlRequest, GetTeamMemberUserIdsRequest,
   GetTeamMembersRequest, GetTeamMembershipRequest, GetTeamOwnerRequest,
-  GetTeamSeasonRegistrationsRequest, ListUserTeamsRequest,
+  GetTeamSeasonRegistrationsRequest, ListAllTeamsRequest, ListUserTeamsRequest,
   TeamDetailRow, TeamMemberRow, TeamRow, TeamsRpcRequest,
 } from "./teams-types";
 export type * from "./teams-types";
@@ -63,15 +63,26 @@ async function handleListUserTeams(
 }
 
 async function handleListAllTeams(
+  req: ListAllTeamsRequest,
   db: D1Database
 ): Promise<Response> {
+  if (!req.userId) {
+    return Response.json({ error: "userId is required" }, { status: 400 });
+  }
+  // Admin lists carry the requester's own role per team, like the member
+  // list does. Without it the admin page fell back to comparing created_by
+  // and offered "Leave" on teams the admin is not a member of, where the
+  // DELETE answers 403.
   const results = await db
     .prepare(
       `SELECT t.id, t.name, t.slug, t.invite_code, t.created_by, t.created_at, t.logo_url,
+              tm.role AS role,
               (SELECT COUNT(*) FROM team_members WHERE team_id = t.id) AS member_count
        FROM teams t
+       LEFT JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = ?
        ORDER BY t.created_at DESC, t.id`
     )
+    .bind(req.userId)
     .all<TeamRow>();
 
   return Response.json({ result: results.results });
@@ -352,7 +363,7 @@ export async function handleTeamsRpc(
     case "teams.listForUser":
       return handleListUserTeams(request, db);
     case "teams.listAll":
-      return handleListAllTeams(db);
+      return handleListAllTeams(request, db);
     case "teams.checkSlugExists":
       return handleCheckTeamSlugExists(request, db);
     case "teams.getById":

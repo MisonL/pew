@@ -63,7 +63,7 @@ export async function GET(
       );
     }
     console.error("Failed to list organization members:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to list members" },
       { status: 500 }
     );
@@ -90,7 +90,7 @@ export async function POST(
   const { userId } = parsed.body as { userId?: string };
 
   if (!userId || typeof userId !== "string") {
-    return NextResponse.json(
+    return privateJson(
       { error: "userId is required" },
       { status: 400 }
     );
@@ -170,7 +170,7 @@ export async function POST(
       );
     }
     console.error("Failed to add organization member:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to add member" },
       { status: 500 }
     );

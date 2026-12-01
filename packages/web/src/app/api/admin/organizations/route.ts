@@ -54,7 +54,7 @@ export async function GET(request: Request) {
       );
     }
     console.error("Failed to list organizations:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to list organizations" },
       { status: 500 }
     );
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
 
   // Validate name
   if (!name || typeof name !== "string" || name.length < 1 || name.length > 64) {
-    return NextResponse.json(
+    return privateJson(
       { error: "name must be 1-64 characters" },
       { status: 400 }
     );
@@ -92,7 +92,7 @@ export async function POST(request: Request) {
 
   // Validate slug
   if (!slug || typeof slug !== "string" || !SLUG_RE.test(slug)) {
-    return NextResponse.json(
+    return privateJson(
       { error: "slug must be 1-32 lowercase alphanumeric or hyphens" },
       { status: 400 }
     );
@@ -151,7 +151,7 @@ export async function POST(request: Request) {
       );
     }
     console.error("Failed to create organization:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to create organization" },
       { status: 500 }
     );

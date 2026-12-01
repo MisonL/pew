@@ -368,45 +368,51 @@ async function handleSessionIngest(body: unknown, env: Env): Promise<Response> {
     // applied, advance its cursor and compact the snapshot away — the update
     // would be lost for good. Name them so the CLI keeps exactly those keys
     // pending, the same contract the token endpoint uses for dropped devices.
-    const keys = [...new Set(records.map((r) => r.session_key))];
-    const placeholders = keys.map(() => "?").join(", ");
-    const existing = await env.DB.prepare(
-      `SELECT session_key, source FROM session_records WHERE user_id = ? AND session_key IN (${placeholders})`,
-    )
-      .bind(userId, ...keys)
-      .all<{ session_key: string; source: string }>();
-    const sourceByKey = new Map((existing.results ?? []).map((row) => [row.session_key, row.source]));
+    //
+    // The ownership SELECT rides as the first statement of the same batch:
+    // a separate pre-query left a window in which another request claimed a
+    // key between the read and the write, and the guard then refused the row
+    // while this receipt still counted it as applied. Read and writes now see
+    // one transaction, the same shape `batchReceipt` uses for revocations.
+    //
+    // One row per key: `session_records` is keyed by (user_id, session_key),
+    // so a duplicated key in one request can only produce one row. Keep the
+    // last occurrence — the rule the CLI's dedup and this receipt map use —
+    // and count that single row.
     const recordByKey = new Map(records.map((r) => [r.session_key, r]));
+    const unique = [...recordByKey.values()];
+    const keys = unique.map((r) => r.session_key);
+    const upserts = unique.map((r) =>
+      env.DB.prepare(SESSION_UPSERT_SQL).bind(
+        userId,
+        r.session_key,
+        r.source,
+        r.kind,
+        r.started_at,
+        r.last_message_at,
+        r.duration_seconds,
+        r.user_messages,
+        r.assistant_messages,
+        r.total_messages,
+        r.project_ref,
+        r.model,
+        r.snapshot_at,
+      ),
+    );
+    const placeholders = keys.map(() => "?").join(", ");
+    const ownership = env.DB.prepare(
+      `SELECT session_key, source FROM session_records WHERE user_id = ? AND session_key IN (${placeholders})`,
+    ).bind(userId, ...keys);
+    const results = await env.DB.batch([ownership, ...upserts]);
+    const existing = (results[0]?.results ?? []) as Array<{ session_key: string; source: string }>;
+    const sourceByKey = new Map(existing.map((row) => [row.session_key, row.source]));
     const refusedKeys = keys.filter((key) => {
       const owner = sourceByKey.get(key);
       return owner !== undefined && recordByKey.get(key)?.source !== owner;
     });
-    const refused = new Set(refusedKeys);
-    const toApply = records.filter((r) => !refused.has(r.session_key));
-
-    if (toApply.length > 0) {
-      const stmts = toApply.map((r) =>
-        env.DB.prepare(SESSION_UPSERT_SQL).bind(
-          userId,
-          r.session_key,
-          r.source,
-          r.kind,
-          r.started_at,
-          r.last_message_at,
-          r.duration_seconds,
-          r.user_messages,
-          r.assistant_messages,
-          r.total_messages,
-          r.project_ref,
-          r.model,
-          r.snapshot_at,
-        ),
-      );
-      await env.DB.batch(stmts);
-    }
 
     return Response.json({
-      ingested: toApply.length,
+      ingested: keys.length - refusedKeys.length,
       ...(refusedKeys.length > 0 ? { refused_session_keys: refusedKeys } : {}),
       ...(ignored ? { ignored } : {}),
     });

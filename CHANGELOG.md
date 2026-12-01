@@ -2,10 +2,47 @@
 
 ## Unreleased
 
+### Fixed
+- Round 65 fixes:
+  - Session refusal receipts reach the CLI on the deployed path: the Next.js
+    session ingest route used to synthesize `ingested` and drop the Worker's
+    `refused_session_keys`, so a cross-source refusal still advanced the
+    cursor and compacted the snapshot away.
+  - The session uploader's pending set is maintained by session sync, so one
+    refusal no longer switched the queue into a dirty-key mode that skipped
+    every later session (and let compaction discard it). A legacy queue
+    adopts its whole backlog on the first keyed run.
+  - The Worker's session ownership read rides in the same batch as the
+    guarded upserts (no read-then-write window), and duplicated keys in one
+    request count once.
+  - `upgrade.sh` creates the rollback tags: `docker image inspect --raw` is
+    not a real flag, so the tag step never ran and no `:previous` image
+    ever existed (the test fake accepted every argument). A `--no-restart`
+    pre-warm no longer tags, provenance verification covers the migrate
+    image too, and the README documents both.
+  - A migration (`035-grok-session-key-prefix.sql`) folds legacy bare grok
+    session keys into the prefixed ones, so an old session does not count
+    twice after the key change.
+  - Sync no longer replays the same unreadable file (or database) on every
+    run: one clear-and-rescan is paid, then an unchanged failing source is
+    skipped for up to six hours or until it changes. A DB driver failing in
+    a full scan now marks its source known so the next run replaces rather
+    than SUMs.
+  - Admin team lists carry the requester's own role; public rankings and the
+    profile page treat an email-shaped legacy name as absent; worker-read
+    usage and session handlers canonicalize bare day bounds.
+  - Settings › General no longer shows `pew.md/u/` before the browser
+    resolves the real host; organization join/leave keeps its optimistic
+    state when the follow-up refresh fails and says so; the season
+    leaderboard's in-flight marker is scoped to its season; client timers
+    use `window.setInterval`; `/api/auth/code` and list error responses are
+    `private, no-store`; the authenticated read limiter refuses an empty
+    user id.
+
 ### Changed
 - Docs corrected after round 64: `PRIVACY.md` now documents the usage-evidence
-  and accounting-detail payloads and every queue/state file under
-  `~/.config/pew/`, and says the project-reference gateway refuses a
+  and accounting-detail payloads and the queue, cursor and credential files
+  under `~/.config/pew/`, and says the project-reference gateway refuses a
   non-hash value rather than "re-hashes" it (the code throws); docs/49 and the
   self-host README name the CI quality workflow's L2/L3 steps instead of the
   removed api-e2e/browser-e2e jobs; the backup example points at

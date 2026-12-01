@@ -4,6 +4,7 @@
  * DELETE /api/teams/[teamId] — leave team (or delete if owner and only member).
  */
 
+import { publicDisplayName } from "@/lib/public-name";
 import { randomBytes } from "node:crypto";
 
 import { NextResponse } from "next/server";
@@ -89,7 +90,7 @@ export async function GET(
       role,
       members: members.map((m) => ({
         userId: m.user_id,
-        name: m.nickname ?? m.name,
+        name: publicDisplayName(m.nickname, m.name),
         slug: m.slug,
         image: m.image,
         role: m.role,

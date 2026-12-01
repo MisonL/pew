@@ -7,6 +7,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { displayCounters, type AccountedCounts } from "@pew/core";
 import { ACCOUNTED_USAGE_SQL } from "./accounting";
+import { isWindowDate, normalizeWindowDate } from "./filters";
 import { mergeUsageRows } from "./usage-aggregation";
 
 /**
@@ -171,12 +172,17 @@ async function handleGetUsage(
   req: GetUsageRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.fromDate || !req.toDate) {
+  // Reject non-string/structurally invalid bounds before they reach a D1
+  // bind (a number compares as a different SQLite type and silently empties
+  // the filter), then canonicalize a bare day to the instant SQL compares.
+  if (!req.userId || !isWindowDate(req.fromDate) || !isWindowDate(req.toDate)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) ?? req.fromDate;
+  const toDate = normalizeWindowDate(req.toDate) ?? req.toDate;
 
   const granularity = req.granularity ?? "half-hour";
   const rawTz = req.tzOffset ?? 0;
@@ -207,7 +213,7 @@ async function handleGetUsage(
   }
 
   const conditions: string[] = [];
-  const params: unknown[] = [req.userId, req.fromDate, req.toDate];
+  const params: unknown[] = [req.userId, fromDate, toDate];
 
   if (req.source) {
     conditions.push("source = ?");
@@ -279,15 +285,20 @@ async function handleGetUsageTotals(
   req: GetUsageTotalsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.fromDate || !req.toDate) {
+  // Reject non-string/structurally invalid bounds before they reach a D1
+  // bind (a number compares as a different SQLite type and silently empties
+  // the filter), then canonicalize a bare day to the instant SQL compares.
+  if (!req.userId || !isWindowDate(req.fromDate) || !isWindowDate(req.toDate)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) ?? req.fromDate;
+  const toDate = normalizeWindowDate(req.toDate) ?? req.toDate;
 
   const conditions: string[] = [];
-  const params: unknown[] = [req.userId, req.fromDate, req.toDate];
+  const params: unknown[] = [req.userId, fromDate, toDate];
 
   if (req.source) {
     conditions.push("source = ?");
@@ -327,12 +338,17 @@ async function handleGetDeviceSummary(
   req: GetDeviceSummaryRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.fromDate || !req.toDate) {
+  // Reject non-string/structurally invalid bounds before they reach a D1
+  // bind (a number compares as a different SQLite type and silently empties
+  // the filter), then canonicalize a bare day to the instant SQL compares.
+  if (!req.userId || !isWindowDate(req.fromDate) || !isWindowDate(req.toDate)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) ?? req.fromDate;
+  const toDate = normalizeWindowDate(req.toDate) ?? req.toDate;
 
   const results = await db
     .prepare(
@@ -358,7 +374,7 @@ async function handleGetDeviceSummary(
       GROUP BY ur.device_id, ur.accounting_json
       ORDER BY total_tokens DESC, ur.device_id, ur.accounting_json`
     )
-    .bind(req.userId, req.fromDate, req.toDate)
+    .bind(req.userId, fromDate, toDate)
     .all<DeviceSummaryRow>();
 
   const rows = mergeUsageRows(results.results, ["device_id"]);
@@ -370,12 +386,17 @@ async function handleGetDeviceCostDetails(
   req: GetDeviceCostDetailsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.fromDate || !req.toDate) {
+  // Reject non-string/structurally invalid bounds before they reach a D1
+  // bind (a number compares as a different SQLite type and silently empties
+  // the filter), then canonicalize a bare day to the instant SQL compares.
+  if (!req.userId || !isWindowDate(req.fromDate) || !isWindowDate(req.toDate)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) ?? req.fromDate;
+  const toDate = normalizeWindowDate(req.toDate) ?? req.toDate;
 
   const results = await db
     .prepare(
@@ -391,7 +412,7 @@ async function handleGetDeviceCostDetails(
       FROM (${ACCOUNTED_USAGE_SQL}) ur
       GROUP BY ur.device_id, ur.source, ur.model, ur.accounting_json`
     )
-    .bind(req.userId, req.fromDate, req.toDate)
+    .bind(req.userId, fromDate, toDate)
     .all<CostDetailRow>();
 
   return Response.json({ result: mergeUsageRows(results.results, ["device_id", "source", "model"]) });
@@ -401,12 +422,17 @@ async function handleGetDeviceTimeline(
   req: GetDeviceTimelineRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.fromDate || !req.toDate) {
+  // Reject non-string/structurally invalid bounds before they reach a D1
+  // bind (a number compares as a different SQLite type and silently empties
+  // the filter), then canonicalize a bare day to the instant SQL compares.
+  if (!req.userId || !isWindowDate(req.fromDate) || !isWindowDate(req.toDate)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
       { status: 400 }
     );
   }
+  const fromDate = normalizeWindowDate(req.fromDate) ?? req.fromDate;
+  const toDate = normalizeWindowDate(req.toDate) ?? req.toDate;
 
   const granularity = req.granularity ?? "day";
   const rawTz = req.tzOffset ?? 0;
@@ -451,7 +477,7 @@ async function handleGetDeviceTimeline(
 
   const results = await db
     .prepare(sql)
-    .bind(...tzParams, req.userId, req.fromDate, req.toDate)
+    .bind(...tzParams, req.userId, fromDate, toDate)
     .all<TimelineRow>();
 
   const rows = mergeUsageRows(results.results, ["date", "device_id"]);

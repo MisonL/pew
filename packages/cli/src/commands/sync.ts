@@ -20,6 +20,32 @@ import type {
  * absent. Keep this in sync with packages/core/src/types.ts.
  */
 const ACCOUNTING_SCHEMA_VERSION = 2;
+
+/**
+ * How long a file whose clear-and-rescan could not re-read it waits before
+ * the rescan is paid again. A persistently unreadable file otherwise put
+ * every sync through the same incremental-then-full-scan pair; the deferral
+ * keeps correctness (the full scan replaces rather than SUMs) and bounds the
+ * waste to one rescan per window while the file stays unchanged.
+ */
+const REPLAY_DEFER_TTL_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Identity of a SQLite database for the replay deferral window. The main file
+ *'s inode can change on a normal WAL checkpoint, so identity is the file's
+ * own inode plus the -wal sidecar's size and mtime; no sidecar (rolled back
+ * cleanly) adds nothing.
+ */
+async function databaseFingerprint(dbPath: string): Promise<string> {
+  const main = await stat(dbPath).catch(() => null);
+  const wal = await stat(`${dbPath}-wal`).catch(() => null);
+  return `${main?.ino ?? 0}:${wal?.ino ?? 0}:${wal?.size ?? 0}:${wal?.mtimeMs ?? 0}`;
+}
+
+/** Identity of a file's current version, for the replay deferral window. */
+function fingerprintKey(f: { inode: number; mtimeMs: number; size: number }): string {
+  return `${f.inode}:${f.mtimeMs}:${f.size}`;
+}
 import { CursorStore } from "../storage/cursor-store.js";
 import { LocalQueue } from "../storage/local-queue.js";
 import { EvidenceQueue } from "../storage/evidence-queue.js";
@@ -61,6 +87,12 @@ import { isRetiredCursorPath, RETIRED_SOURCES, isRetiredSource } from "../utils/
 export interface SyncOptions {
   /** Directory for persisting state (cursors, queue) */
   stateDir: string;
+  /**
+   * Internal: this run is the full scan that follows a clear-and-rescan.
+   * Only such a pass opens the replay-deferral window for files it still
+   * cannot read; an ordinary first full scan owes the replay first.
+   */
+  replayRestart?: boolean;
   /** Stable device identifier (from ConfigManager.ensureDeviceId()) */
   deviceId: string;
   antigravityDir?: string;
@@ -755,6 +787,19 @@ async function executeSyncScan(opts: InternalSyncOptions & {
           break;
         }
         if (!cursor && cursors.knownFilePaths?.[filePath]) {
+          // Already replayed once and the rescan still could not read it:
+          // an unchanged file would fail the same way, so leave its carried
+          // rows alone (never a SUM) until it changes or the window passes.
+          const deferred = cursors.replayDeferred?.[filePath];
+          if (deferred && deferred.fingerprint === fingerprintKey(fingerprint)
+            && Date.now() - deferred.at < REPLAY_DEFER_TTL_MS) {
+            onProgress?.({
+              source: driver.source,
+              phase: "warn",
+              message: `Skipping ${filePath}: it could not be re-read by a full scan and is unchanged; its carried records stay as they are`,
+            });
+            continue;
+          }
           replayDetected = true;
           onProgress?.({
             source: driver.source,
@@ -909,6 +954,13 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         built = driver.buildCursor(fingerprint, result, cursor) as FileCursor;
       }
       cursors.files[filePath] = built;
+      // The file reads again: any deferral from an earlier failed rescan is
+      // stale, and a later failure must take the replay instead of skipping.
+      if (cursors.replayDeferred?.[filePath]) {
+        cursors.replayDeferred = Object.fromEntries(
+          Object.entries(cursors.replayDeferred).filter(([path]) => path !== filePath),
+        );
+      }
       collectedPaths.add(filePath);
       // Hand the live cursor object and the path set over, not a copy: a copy
       // per file is O(files²) on a large state directory, and the caller only
@@ -978,7 +1030,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       files: {},
       updatedAt: null,
     });
-    return executeSyncInternal(opts);
+    return executeSyncInternal({ ...opts, replayRestart: true });
   }
 
   // ---------- Phase 2: DB-based drivers ----------
@@ -1083,6 +1135,13 @@ async function executeSyncScan(opts: InternalSyncOptions & {
     return hermesDriver.dbKey && validHermesDbKeys.has(hermesDriver.dbKey);
   });
 
+  // The prior queue rows, read once: a DB driver that fails leaves its old
+  // rows behind as carried records, and the guard below needs to know
+  // whether this source has such rows.
+  const priorQueueRows = initialCursorEmpty
+    ? (await queue.readFromOffset(0)).records
+    : [];
+
   for (const driver of activeDbDrivers) {
     const key = sourceKey(driver.source);
     const isOpenCode = driver.source === "opencode";
@@ -1129,6 +1188,19 @@ async function executeSyncScan(opts: InternalSyncOptions & {
           : `${driver.source}Sqlite`;
 
     if (!initialCursorEmpty && !prevCursor && cursors.knownDbSources?.[dbSourceKey]) {
+      const driverPath = (driver as { dbPath?: string }).dbPath;
+      const deferEntry = driverPath ? cursors.replayDeferred?.[driverPath] : undefined;
+      if (driverPath && deferEntry && deferEntry.fingerprint === await databaseFingerprint(driverPath)
+        && Date.now() - deferEntry.at < REPLAY_DEFER_TTL_MS) {
+        // Same bound as files: a database the previous rescan could not read
+        // is not retried on every run while it stays unchanged.
+        onProgress?.({
+          source: driver.source,
+          phase: "warn",
+          message: `Skipping ${displayName}: it could not be re-read by a full scan and is unchanged; its carried records stay as they are`,
+        });
+        continue;
+      }
       onProgress?.({
         source: driver.source,
         phase: "warn",
@@ -1153,6 +1225,26 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         phase: "warn",
         message: `Skipping ${displayName}: ${err instanceof Error ? err.message : String(err)}`,
       });
+      // This source produced no cursor, so its full-scan rows were carried.
+      // The next incremental run would read it from its zero baseline (the
+      // whole cumulative table) and SUM that onto the carried row. Mark it
+      // known so that run takes the clear-and-rescan (a replace) instead.
+      if (initialCursorEmpty) {
+        const carriedForSource = priorQueueRows.some((record) => record.source === driver.source);
+        if (carriedForSource) {
+          // Only a full pass that FOLLOWED a replay opens the deferral
+          // window; an initial full scan still owes the replay once.
+          const driverPath = (driver as { dbPath?: string }).dbPath;
+          if (opts.replayRestart && driverPath) {
+            const deferred: Record<string, { fingerprint: string; at: number }> = { ...(cursors.replayDeferred ?? {}) };
+            deferred[driverPath] = { fingerprint: await databaseFingerprint(driverPath), at: Date.now() };
+            cursors.replayDeferred = deferred;
+          }
+          const knownDb: Record<string, true> = cursors.knownDbSources ?? {};
+          knownDb[dbSourceKey] = true;
+          cursors.knownDbSources = knownDb;
+        }
+      }
       continue; // Skip this DB source, continue with others
     }
 
@@ -1533,9 +1625,18 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // queue holds no row of its own for the failed file, and its later
   // successful read as a genuinely new file is the correct SUM.
   if (initialCursorEmpty && carriedRecords.length > 0 && parseFailedPaths.size > 0) {
+    // Only a full pass that FOLLOWED a replay opens the deferral window: it
+    // already paid the clear-and-rescan for these files. An initial full
+    // scan still owes one replay before repeats may be skipped.
+    const deferred: Record<string, { fingerprint: string; at: number }> = { ...(cursors.replayDeferred ?? {}) };
+    const now = Date.now();
     for (const fp of parseFailedPaths) {
       cursors.knownFilePaths = { ...(cursors.knownFilePaths ?? {}), [fp]: true };
+      if (!opts.replayRestart) continue;
+      const st = await stat(fp).catch(() => null);
+      if (st) deferred[fp] = { fingerprint: fingerprintKey({ inode: st.ino, mtimeMs: st.mtimeMs, size: st.size }), at: now };
     }
+    if (opts.replayRestart) cursors.replayDeferred = deferred;
     onProgress?.({ source: "all", phase: "warn",
       message: `A full scan carried queue rows for ${parseFailedPaths.size} file(s) it could not re-read; the next sync will rescan instead of adding to them` });
   }

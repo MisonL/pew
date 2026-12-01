@@ -61,6 +61,8 @@ export interface ListUserTeamsRequest {
 
 export interface ListAllTeamsRequest {
   method: "teams.listAll";
+  /** The requesting admin, so each row carries the admin's own role. */
+  userId: string;
 }
 
 export interface CheckTeamSlugExistsRequest {

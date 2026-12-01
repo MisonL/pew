@@ -103,15 +103,17 @@ describe("Worker session ingest endpoint", () => {
       const upsertStmt = { bind: vi.fn() };
       upsertStmt.bind.mockReturnValue(upsertStmt);
       const selectStmt = {
-        bind: vi.fn().mockReturnValue({
-          all: vi.fn().mockResolvedValue({
-            results: [{ session_key: "claude-code:abc123", source: "opencode" }],
-          }),
-        }),
+        bind: vi.fn(() => selectStmt),
       };
       (env.DB.prepare as ReturnType<typeof vi.fn>).mockImplementation((sql: string) =>
         sql.trimStart().startsWith("SELECT") ? selectStmt : upsertStmt,
       );
+      // The ownership SELECT is the batch's first statement, so the read and
+      // the guarded writes see one transaction.
+      (env.DB.batch as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+        { results: [{ session_key: "claude-code:abc123", source: "opencode" }] },
+        {},
+      ]);
 
       const res = await worker.fetch(
         makeRequest("/ingest/sessions", { userId: "u1", records: [VALID_SESSION_RECORD] }),
@@ -122,22 +124,23 @@ describe("Worker session ingest endpoint", () => {
       const body = await json(res);
       expect(body.ingested).toBe(0);
       expect(body.refused_session_keys).toEqual(["claude-code:abc123"]);
-      expect(env.DB.batch).not.toHaveBeenCalled();
+      const batchArgs = (env.DB.batch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as unknown[];
+      expect(batchArgs[0]).toBe(selectStmt);
     });
 
     it("applies a session key when the stored source matches", async () => {
       const upsertStmt = { bind: vi.fn() };
       upsertStmt.bind.mockReturnValue(upsertStmt);
       const selectStmt = {
-        bind: vi.fn().mockReturnValue({
-          all: vi.fn().mockResolvedValue({
-            results: [{ session_key: "claude-code:abc123", source: "claude-code" }],
-          }),
-        }),
+        bind: vi.fn(() => selectStmt),
       };
       (env.DB.prepare as ReturnType<typeof vi.fn>).mockImplementation((sql: string) =>
         sql.trimStart().startsWith("SELECT") ? selectStmt : upsertStmt,
       );
+      (env.DB.batch as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+        { results: [{ session_key: "claude-code:abc123", source: "claude-code" }] },
+        {},
+      ]);
 
       const res = await worker.fetch(
         makeRequest("/ingest/sessions", { userId: "u1", records: [VALID_SESSION_RECORD] }),
@@ -148,6 +151,31 @@ describe("Worker session ingest endpoint", () => {
       expect(body.ingested).toBe(1);
       expect(body.refused_session_keys).toBeUndefined();
       expect(env.DB.batch).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts one row for a duplicated key and applies its last occurrence", async () => {
+      // One row per key: the second record for the same key is what the
+      // upsert keeps, and the receipt must not count both.
+      const upsertStmt = { bind: vi.fn() };
+      upsertStmt.bind.mockReturnValue(upsertStmt);
+      (env.DB.prepare as ReturnType<typeof vi.fn>).mockImplementation(() => upsertStmt);
+
+      const res = await worker.fetch(
+        makeRequest("/ingest/sessions", {
+          userId: "u1",
+          records: [
+            { ...VALID_SESSION_RECORD, snapshot_at: "2026-03-08T11:00:00.000Z" },
+            { ...VALID_SESSION_RECORD, snapshot_at: "2026-03-08T12:00:00.000Z" },
+          ],
+        }),
+        env,
+      );
+
+      const body = await json(res);
+      expect(body.ingested).toBe(1);
+      const batchArgs = (env.DB.batch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as unknown[];
+      // The ownership SELECT plus one upsert.
+      expect(batchArgs).toHaveLength(2);
     });
 
     it("should handle POST /ingest/sessions", async () => {
@@ -377,8 +405,8 @@ describe("Worker session ingest endpoint", () => {
       const res = await worker.fetch(req, env);
 
       expect(res.status).toBe(200);
-      // Three upserts plus the one ownership SELECT that names cross-source
-      // conflicts in the receipt.
+      // Three upserts plus the ownership SELECT that names cross-source
+      // conflicts in the receipt, all in one batch.
       expect(env.DB.prepare).toHaveBeenCalledTimes(4);
       expect(
         (env.DB.prepare as ReturnType<typeof vi.fn>).mock.calls.filter(([sql]) =>
@@ -388,7 +416,8 @@ describe("Worker session ingest endpoint", () => {
 
       const batchArgs = (env.DB.batch as ReturnType<typeof vi.fn>).mock
         .calls[0]!;
-      expect(batchArgs[0]).toHaveLength(3);
+      // The SELECT rides first so the read and the writes share a transaction.
+      expect(batchArgs[0]).toHaveLength(4);
     });
 
     it("should return { ingested: N } on success", async () => {

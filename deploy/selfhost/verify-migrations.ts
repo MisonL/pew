@@ -34,6 +34,9 @@ const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../scri
  * this fork already applied 030-deterministic-leaderboard-revision through
  * 033 on deployed instances, and the ledger keys on the full filename.
  *
+ * Migration 035-grok-session-key-prefix.sql only rewrites rows in
+ * session_records; it adds no schema objects.
+ *
  * `indexes` counts every sqlite_master entry of type 'index', which includes
  * the auto-indexes SQLite creates for PRIMARY KEY and UNIQUE constraints.
  * The explicit count is lower because 023/024/025 retire features and drop

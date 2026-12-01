@@ -55,19 +55,19 @@ export function SeasonCountdown({
   useEffect(() => {
     if (status === "ended") return;
 
-    let id: ReturnType<typeof setInterval> | null = null;
+    let id: number | null = null;
 
     const start = () => {
       if (id === null) {
         // Sync immediately on resume so the display isn't stale
         setNow(Date.now());
-        id = setInterval(() => setNow(Date.now()), 1000);
+        id = window.setInterval(() => setNow(Date.now()), 1000);
       }
     };
 
     const stop = () => {
       if (id !== null) {
-        clearInterval(id);
+        window.clearInterval(id);
         id = null;
       }
     };

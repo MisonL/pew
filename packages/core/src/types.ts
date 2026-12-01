@@ -318,6 +318,18 @@ export interface CursorState {
    */
   knownDbSources?: Record<string, true>;
   /**
+   * Files whose "cursor entry lost" clear-and-rescan already ran and the
+   * full rescan still could not parse. Rescanning an unchanged failing file
+   * cannot make progress; without a bound, a persistently unreadable file
+   * put every sync through the same incremental-then-full-scan pair
+   * (`knownFilePaths` marker → replay → rescan fails → marker re-created).
+   * The next incremental run skips such a file — leaving its carried queue
+   * rows untouched, never SUM-ing a fresh read onto them — until its
+   * fingerprint (inode/size/mtime) changes or `at` ages past
+   * REPLAY_DEFER_TTL_MS, after which one more rescan is paid.
+   */
+  replayDeferred?: Record<string, { fingerprint: string; at: number }>;
+  /**
    * Hermes Agent SQLite database cursors, keyed by DB path identifier.
    *
    * Keys are path identifiers:

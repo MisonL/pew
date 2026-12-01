@@ -103,6 +103,24 @@ describe("sessions RPC handlers", () => {
       expect(db.prepare).toHaveBeenCalled();
     });
 
+    it("canonicalizes a bare day before binding it as an exclusive upper bound", async () => {
+      // A bare `to` used to be bound as "2026-01-31", which compares before
+      // every timestamp on that day and silently drops the whole last day.
+      db.all.mockResolvedValue({ results: [] });
+      const request: ListSessionsRequest = {
+        method: "sessions.list",
+        userId: "u1",
+        fromDate: "2026-01-01",
+        toDate: "2026-01-31",
+      };
+
+      await handleSessionsRpc(request, db);
+
+      expect(db.bind).toHaveBeenCalledWith(
+        "u1", "2026-01-01T00:00:00.000Z", "2026-01-31T00:00:00.000Z", 50, 0,
+      );
+    });
+
     it("should support pagination", async () => {
       db.all.mockResolvedValue({ results: [] });
 

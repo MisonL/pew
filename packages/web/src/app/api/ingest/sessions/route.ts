@@ -15,4 +15,9 @@ export const POST = createIngestHandler({
   getWorkerUrl: () => resolveIngestUrl("sessions"),
   entityName: "session records",
   maxConcurrent: 8,
+  // The Worker names keys its upsert guard refused because another source
+  // already owns them. Pass that receipt through: synthesizing `ingested`
+  // here reported the refusal as a write, and the CLI then advanced its
+  // cursor and compacted away the snapshot's only copy.
+  receiptName: "refused_session_keys",
 });

@@ -13,6 +13,7 @@
  * Date range: start_date 00:00:00Z to end_date+1 00:00:00Z (end_date inclusive).
  */
 
+import { publicDisplayName } from "@/lib/public-name";
 import { NextResponse } from "next/server";
 import { getDbRead } from "@/lib/db";
 import { clientIpKey, inMemoryRateLimiter, LEADERBOARD_RATE_LIMIT } from "@/lib/rate-limit";
@@ -195,7 +196,7 @@ export async function GET(
           members: (membersByTeam.get(row.team_id) ?? []).map((m) => ({
             user_id: m.user_id,
             slug: m.slug,
-            name: m.nickname ?? m.name,
+            name: publicDisplayName(m.nickname, m.name),
             image: m.image,
             total_tokens: m.total_tokens,
             input_tokens: m.input_tokens,
@@ -307,7 +308,7 @@ export async function GET(
           members: (membersByTeam.get(row.team_id) ?? []).map((m) => ({
             user_id: m.user_id,
             slug: m.slug,
-            name: m.nickname ?? m.name,
+            name: publicDisplayName(m.nickname, m.name),
             image: m.image,
             total_tokens: m.total_tokens,
             input_tokens: m.input_tokens,

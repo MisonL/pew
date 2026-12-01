@@ -63,7 +63,7 @@ export async function GET(request: Request) {
       });
     }
     console.error("Failed to load storage stats:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to load storage stats" },
       { status: 500 }
     );

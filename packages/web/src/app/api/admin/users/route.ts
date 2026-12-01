@@ -41,7 +41,7 @@ export async function GET(request: Request) {
     return privateJson({ users: results });
   } catch (err) {
     console.error("Failed to search users:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to search users" },
       { status: 500 }
     );

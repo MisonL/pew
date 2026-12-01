@@ -236,7 +236,9 @@ disjoint 约定:
 **问题**：Grok 有 session 概念但 `chat_history.jsonl` 消息里没时间戳。
 
 **解决**：session driver 读 `~/.grok/sessions/<enc-cwd>/<sid>/summary.json`：
-- `session_key = <sid>`（UUID v7 全局唯一）
+- `session_key = grok:<sid>`（sid 为 UUID v7 全局唯一；带 `grok:` 前缀，与其它源一致。
+  早期版本上传的行是裸 `<sid>`，迁移 `035-grok-session-key-prefix.sql` 把它们折并到
+  前缀键，否则同一会话会以两种键各计一次）
 - `startedAt = summary.created_at`
 - `lastMessageAt = summary.last_active_at`
 - `totalMessages = summary.num_chat_messages`
@@ -362,7 +364,7 @@ export async function parseGrokSession(sessionDir: string): Promise<SessionSnaps
       : null;
 
   return {
-    sessionKey: sessionId,
+    sessionKey: `grok:${sessionId}`,
     source: "grok",
     kind: "human",
     startedAt,

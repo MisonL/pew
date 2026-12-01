@@ -282,6 +282,24 @@ describe("POST /api/ingest/sessions", () => {
       expect(body.ingested).toBe(2);
     });
 
+    it("passes the Worker's cross-source refusal receipt through", async () => {
+      // The worker answers 200 when its upsert guard refuses a key another
+      // source owns. Synthesizing `ingested: validated.length` here reported
+      // that refusal as a successful write, so the CLI advanced its cursor and
+      // compacted away the only snapshot of the update.
+      mockFetch.mockResolvedValueOnce(
+        Response.json({ ingested: 0, refused_session_keys: ["claude-code:abc123"] }),
+      );
+
+      const res = await POST(makeRequest([VALID_SESSION], undefined, VALID_VERSION));
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        ingested: 0,
+        refused_session_keys: ["claude-code:abc123"],
+      });
+    });
+
     it("should return 500 when Worker returns error", async () => {
       stubWorkerError(500, "D1 batch failed: table not found");
 

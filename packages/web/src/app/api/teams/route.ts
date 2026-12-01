@@ -47,7 +47,7 @@ export async function GET(request: Request) {
 
     // Admins see all teams, regular users see only their memberships
     const teams = isAdmin
-      ? await dbRead.listAllTeams()
+      ? await dbRead.listAllTeams(authResult.userId)
       : await dbRead.listTeamsForUser(authResult.userId);
 
     return NextResponse.json(

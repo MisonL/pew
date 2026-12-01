@@ -17,6 +17,7 @@
  * Returns { user, records, summary }.
  */
 
+import { publicDisplayName } from "@/lib/public-name";
 import { NextResponse } from "next/server";
 import { sumCounts, VALID_SOURCES } from "@pew/core";
 import { getDbRead } from "@/lib/db";
@@ -230,8 +231,9 @@ export async function GET(
     return jsonResponse(request, {
       user: {
         // Prefer the nickname, matching the leaderboard and the server
-        // metadata; the raw `name` stays for backward compatibility.
-        name: user.nickname ?? user.name,
+        // metadata; an email-shaped legacy name is treated as absent, the
+        // same rule the profile page applies.
+        name: publicDisplayName(user.nickname, user.name),
         image: user.image,
         slug: user.slug,
         created_at: user.created_at,
