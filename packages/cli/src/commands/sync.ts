@@ -1188,7 +1188,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
           : `${driver.source}Sqlite`;
 
     if (!initialCursorEmpty && !prevCursor && cursors.knownDbSources?.[dbSourceKey]) {
-      const driverPath = (driver as { dbPath?: string }).dbPath;
+      const driverPath = driver.dbPath;
       const deferEntry = driverPath ? cursors.replayDeferred?.[driverPath] : undefined;
       if (driverPath && deferEntry && deferEntry.fingerprint === await databaseFingerprint(driverPath)
         && Date.now() - deferEntry.at < REPLAY_DEFER_TTL_MS) {
@@ -1234,7 +1234,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         if (carriedForSource) {
           // Only a full pass that FOLLOWED a replay opens the deferral
           // window; an initial full scan still owes the replay once.
-          const driverPath = (driver as { dbPath?: string }).dbPath;
+          const driverPath = driver.dbPath;
           if (opts.replayRestart && driverPath) {
             const deferred: Record<string, { fingerprint: string; at: number }> = { ...(cursors.replayDeferred ?? {}) };
             deferred[driverPath] = { fingerprint: await databaseFingerprint(driverPath), at: Date.now() };

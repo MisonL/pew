@@ -5,7 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
-import { isValidOptionalFilter, isWindowDate, normalizeWindowDate } from "./filters";
+import { isValidOptionalFilter, normalizeWindowDate } from "./filters";
 import { clampedLimit, clampedOffset } from "./pagination";
 
 /** A userId is bound straight into SQL: it must be a string, not just truthy. */
@@ -16,13 +16,13 @@ function isValidUserId(value: unknown): value is string {
 /**
  * Optional window filters: absent is fine, but a present value must be a
  * date string — a number would bind against the TEXT column and match
- * nothing, silently emptying the window.
+ * nothing, silently emptying the window. Returns the bound in the canonical
+ * form the SQL compares against, `undefined` when absent, or `null` when the
+ * caller sent something that is not a window at all.
  */
-function badOptionalWindow(req: { fromDate?: unknown; toDate?: unknown }): boolean {
-  return (
-    (req.fromDate !== undefined && req.fromDate !== null && !isWindowDate(req.fromDate)) ||
-    (req.toDate !== undefined && req.toDate !== null && !isWindowDate(req.toDate))
-  );
+function optionalWindow(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return undefined;
+  return normalizeWindowDate(value);
 }
 
 /** Upper bound for an explicit `sessions.getRecords` limit. */
@@ -124,7 +124,10 @@ async function handleListSessions(
   req: ListSessionsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source) || badOptionalWindow(req)) {
+  const fromDate = optionalWindow(req.fromDate);
+  const toDate = optionalWindow(req.toDate);
+  if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source) ||
+      fromDate === null || toDate === null) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 
@@ -141,14 +144,14 @@ async function handleListSessions(
     params.push(req.source);
   }
 
-  if (req.fromDate) {
+  if (fromDate !== undefined) {
     conditions.push("started_at >= ?");
-    params.push(normalizeWindowDate(req.fromDate) ?? req.fromDate);
+    params.push(fromDate);
   }
 
-  if (req.toDate) {
+  if (toDate !== undefined) {
     conditions.push("started_at < ?");
-    params.push(normalizeWindowDate(req.toDate) ?? req.toDate);
+    params.push(toDate);
   }
 
   // started_at is second-precision and not unique; the id tiebreaker keeps
@@ -171,21 +174,23 @@ async function handleGetSessionStats(
   req: GetSessionStatsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!isValidUserId(req.userId) || badOptionalWindow(req)) {
+  const fromDate = optionalWindow(req.fromDate);
+  const toDate = optionalWindow(req.toDate);
+  if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 
   const conditions = ["user_id = ?"];
   const params: unknown[] = [req.userId];
 
-  if (req.fromDate) {
+  if (fromDate !== undefined) {
     conditions.push("started_at >= ?");
-    params.push(normalizeWindowDate(req.fromDate) ?? req.fromDate);
+    params.push(fromDate);
   }
 
-  if (req.toDate) {
+  if (toDate !== undefined) {
     conditions.push("started_at < ?");
-    params.push(normalizeWindowDate(req.toDate) ?? req.toDate);
+    params.push(toDate);
   }
 
   const sql = `SELECT
@@ -205,7 +210,10 @@ async function handleCountSessions(
   req: CountSessionsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source) || badOptionalWindow(req)) {
+  const fromDate = optionalWindow(req.fromDate);
+  const toDate = optionalWindow(req.toDate);
+  if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source) ||
+      fromDate === null || toDate === null) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 
@@ -217,14 +225,14 @@ async function handleCountSessions(
     params.push(req.source);
   }
 
-  if (req.fromDate) {
+  if (fromDate !== undefined) {
     conditions.push("started_at >= ?");
-    params.push(normalizeWindowDate(req.fromDate) ?? req.fromDate);
+    params.push(fromDate);
   }
 
-  if (req.toDate) {
+  if (toDate !== undefined) {
     conditions.push("started_at < ?");
-    params.push(normalizeWindowDate(req.toDate) ?? req.toDate);
+    params.push(toDate);
   }
 
   const sql = `SELECT COUNT(*) AS count FROM session_records WHERE ${conditions.join(" AND ")}`;
@@ -238,7 +246,9 @@ async function handleGetSessionRecords(
   req: GetSessionRecordsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!isValidUserId(req.userId) || !isWindowDate(req.fromDate) || !isWindowDate(req.toDate) ||
+  const fromDate = normalizeWindowDate(req.fromDate);
+  const toDate = normalizeWindowDate(req.toDate);
+  if (!isValidUserId(req.userId) || fromDate === null || toDate === null ||
       !isValidOptionalFilter(req.source) || !isValidOptionalFilter(req.kind)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
@@ -253,8 +263,8 @@ async function handleGetSessionRecords(
   ];
   const params: unknown[] = [
     req.userId,
-    normalizeWindowDate(req.fromDate) ?? req.fromDate,
-    normalizeWindowDate(req.toDate) ?? req.toDate,
+    fromDate,
+    toDate,
   ];
 
   if (req.source) {

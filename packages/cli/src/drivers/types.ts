@@ -364,6 +364,13 @@ export interface DbTokenDriver<TCursor = unknown> {
   readonly source: Source;
 
   /**
+   * The SQLite file this driver reads. The orchestrator fingerprints it to
+   * decide whether a database whose clear-and-rescan could not re-read it is
+   * still the same database (the replay-deferral window).
+   */
+  readonly dbPath?: string;
+
+  /**
    * Execute the full DB sync cycle:
    *   open → query → parse → return results + new cursor.
    *

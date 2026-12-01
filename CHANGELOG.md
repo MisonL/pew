@@ -27,7 +27,8 @@
     run: one clear-and-rescan is paid, then an unchanged failing source is
     skipped for up to six hours or until it changes. A DB driver failing in
     a full scan now marks its source known so the next run replaces rather
-    than SUMs.
+    than SUMs, and both DB token drivers expose their database path so the
+    deferral window covers databases too.
   - Admin team lists carry the requester's own role; public rankings and the
     profile page treat an email-shaped legacy name as absent; worker-read
     usage and session handlers canonicalize bare day bounds.

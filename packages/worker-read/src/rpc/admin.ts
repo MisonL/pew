@@ -345,9 +345,13 @@ export async function handleAdminRpc(
         return Response.json({ result: rows.results });
       }
       const tzOffset = request.tzOffset ?? 0;
+      // Same window contract as the usage handlers: a bare day is
+      // canonicalized to its UTC midnight, and anything that is not a window
+      // is rejected here rather than bound as raw text.
+      const fromDate = normalizeWindowDate(request.fromDate);
+      const toDate = normalizeWindowDate(request.toDate);
       if (
-        typeof request.fromDate !== "string" || !Number.isFinite(Date.parse(request.fromDate)) ||
-        typeof request.toDate !== "string" || !Number.isFinite(Date.parse(request.toDate)) ||
+        fromDate === null || toDate === null ||
         !Number.isInteger(tzOffset) || Math.abs(tzOffset) > 840 ||
         (request.source !== undefined && typeof request.source !== "string") ||
         (request.model !== undefined && typeof request.model !== "string")
@@ -366,8 +370,8 @@ export async function handleAdminRpc(
       // Same canonical form as the usage handlers: a bare day compares as
       // text and drops that day from the exclusive upper bound.
       const params: unknown[] = [String(-tzOffset), ...request.userIds,
-        normalizeWindowDate(request.fromDate) ?? request.fromDate,
-        normalizeWindowDate(request.toDate) ?? request.toDate];
+        fromDate,
+        toDate];
       if (request.source) {
         sql += " AND source = ?";
         params.push(request.source);

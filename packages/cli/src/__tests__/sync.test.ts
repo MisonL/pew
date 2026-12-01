@@ -3317,6 +3317,123 @@ describe("executeSync", () => {
     expect(next.sources.hermes).toBe(1);
   });
 
+  it("defers a failing DB source after a replay instead of rescanning every run", async () => {
+    // The DB twin of the file deferral: a database whose clear-and-rescan
+    // could not re-read it would otherwise cost that rescan on every
+    // incremental run. The fingerprint covers the -wal sidecar because a
+    // checkpoint rotates the main file's inode without changing its content.
+    const rows = [
+      { id: "ses-h1", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const claudeRoot = join(dataDir, ".claude");
+    const claudeDir = join(claudeRoot, "projects", "proj-db-defer");
+    await mkdir(claudeDir, { recursive: true });
+    await writeFile(join(claudeDir, "session.jsonl"), `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const dbDir = join(dataDir, "hermes");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "state.db");
+    await writeFile(dbPath, "dummy");
+    await writeFile(`${dbPath}-wal`, "wal-dummy");
+
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: dbPath };
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows) });
+    const inputOf = async () => (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+    expect(await inputOf()).toBe(5400);
+
+    // Lose the file cursors (keep knownFilePaths) so the run below takes the
+    // clear-and-rescan restart; the failing DB then carries its queue row
+    // into that full pass.
+    const cursorsPath = join(stateDir, "cursors.json");
+    const original = JSON.parse(await readFile(cursorsPath, "utf-8")) as { files: Record<string, unknown> };
+    const claudePath = Object.keys(original.files)[0]!;
+    await writeFile(cursorsPath, JSON.stringify({ ...original, files: {}, knownFilePaths: { [claudePath]: true } }));
+
+    const failing = () => ({
+      querySessions: () => { throw new Error("Simulated read failure"); },
+      close: () => {},
+    });
+    const runWith = async (openHermesDb: ReturnType<typeof mockOpenHermesDb>) => {
+      const warnings: string[] = [];
+      await executeSync({ ...opts, openHermesDb, onProgress: (event) => {
+        if (event.phase === "warn" && event.message) warnings.push(event.message);
+      } });
+      return warnings;
+    };
+    const replayWarnings = await runWith(failing);
+    expect(replayWarnings.some((m) => m.includes("clearing cursors and restarting full scan"))).toBe(true);
+
+    const afterReplay = JSON.parse(await readFile(cursorsPath, "utf-8")) as {
+      replayDeferred?: Record<string, { fingerprint: string; at: number }>;
+    };
+    const entry = afterReplay.replayDeferred?.[dbPath];
+    expect(entry).toBeDefined();
+    expect(typeof entry!.fingerprint).toBe("string");
+    expect(Number.isFinite(entry!.at)).toBe(true);
+
+    // Unchanged database, seconds later: the deferral skips the rescan and
+    // the carried rows stay as they are.
+    const skipped = await runWith(mockOpenHermesDb(rows));
+    expect(skipped.some((m) => m.includes("could not be re-read by a full scan"))).toBe(true);
+    expect(skipped.some((m) => m.includes("cursor entry lost"))).toBe(false);
+    expect(await inputOf()).toBe(5400);
+  });
+
+  it("retries a deferred DB source once the window expires", async () => {
+    // The deferral bounds the waste while the database is unchanged; once the
+    // window passes, the rescan is paid again — and it is a REPLACE, never a
+    // SUM onto the carried rows.
+    const rows = [
+      { id: "ses-h1", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const claudeRoot = join(dataDir, ".claude");
+    const claudeDir = join(claudeRoot, "projects", "proj-db-expiry");
+    await mkdir(claudeDir, { recursive: true });
+    await writeFile(join(claudeDir, "session.jsonl"), `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const dbDir = join(dataDir, "hermes");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "state.db");
+    await writeFile(dbPath, "dummy");
+
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: dbPath };
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows) });
+
+    const cursorsPath = join(stateDir, "cursors.json");
+    const original = JSON.parse(await readFile(cursorsPath, "utf-8")) as { files: Record<string, unknown> };
+    const claudePath = Object.keys(original.files)[0]!;
+    await writeFile(cursorsPath, JSON.stringify({ ...original, files: {}, knownFilePaths: { [claudePath]: true } }));
+
+    // Pay the replay once so a real fingerprint is on file, then age it past
+    // the window without touching the database itself.
+    const failing = () => ({
+      querySessions: () => { throw new Error("Simulated read failure"); },
+      close: () => {},
+    });
+    await executeSync({ ...opts, openHermesDb: failing });
+    const deferred = JSON.parse(await readFile(cursorsPath, "utf-8")) as {
+      replayDeferred?: Record<string, { fingerprint: string; at: number }>;
+    };
+    const entry = deferred.replayDeferred?.[dbPath];
+    expect(entry).toBeDefined();
+    await writeFile(cursorsPath, JSON.stringify({
+      ...deferred,
+      replayDeferred: { [dbPath]: { fingerprint: entry!.fingerprint, at: 0 } },
+    }));
+
+    const warnings: string[] = [];
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows), onProgress: (event) => {
+      if (event.phase === "warn" && event.message) warnings.push(event.message);
+    } });
+    expect(warnings.some((m) => m.includes("cursor entry lost — restarting as full scan"))).toBe(true);
+
+    const totalInput = (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+    expect(totalInput).toBe(5400); // replaced, not 10800
+  });
+
+
   it("should warn when Hermes DB exists but openHermesDb is not provided", async () => {
     const dbDir = join(dataDir, "hermes");
     await mkdir(dbDir, { recursive: true });
