@@ -5,6 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
+import { normalizeWindowDate } from "./filters";
 import { clampedLimit, clampedOffset } from "./pagination";
 
 // ---------------------------------------------------------------------------
@@ -362,7 +363,11 @@ export async function handleAdminRpc(
                  FROM usage_bases
                  WHERE user_id IN (${placeholders}) AND hour_start >= ? AND hour_start < ?
                    AND (event_id = '' OR total_tokens > 0)`;
-      const params: unknown[] = [String(-tzOffset), ...request.userIds, request.fromDate, request.toDate];
+      // Same canonical form as the usage handlers: a bare day compares as
+      // text and drops that day from the exclusive upper bound.
+      const params: unknown[] = [String(-tzOffset), ...request.userIds,
+        normalizeWindowDate(request.fromDate) ?? request.fromDate,
+        normalizeWindowDate(request.toDate) ?? request.toDate];
       if (request.source) {
         sql += " AND source = ?";
         params.push(request.source);

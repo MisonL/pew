@@ -54,11 +54,12 @@ describe("Worker retired source defense", () => {
     const e = env();
     const response = await worker.fetch(request(path, [{ source: "zcode", private: "PRIVATE" }, active]), e);
     expect(await response.json()).toEqual({ ingested: 1, ignored: 1 });
-    // Both routes add one read to their upsert: the revocation set for
-    // device-tagged evidence, the session-key ownership lookup for sessions.
+    // Both routes add one read to the same batch as their upsert: the
+    // revocation set for device-tagged evidence, the session-key ownership
+    // lookup for sessions — two statements either way.
     expect(e.DB.prepare).toHaveBeenCalledTimes(2);
     const [statements] = (e.DB.batch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]!;
-    expect(statements).toHaveLength(path === "/ingest/evidence" ? 2 : 1);
+    expect(statements).toHaveLength(2);
   });
 
   it.each(routes)("enforces auth, envelope and original batch limits before filtering on %s", async (path) => {
