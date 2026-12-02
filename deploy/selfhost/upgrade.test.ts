@@ -41,6 +41,10 @@ function fixture(opts: {
   builtVersion?: string;
   /** Make `docker compose up -d` exit non-zero (a service failed to start). */
   composeUpFails?: boolean;
+  /** Make `docker compose ps` exit non-zero (compose itself unavailable). */
+  composePsFails?: boolean;
+  /** Make the rollback-tag `docker inspect --format {{.Image}}` exit non-zero. */
+  imageInspectFails?: boolean;
   /** Add an uncommitted `.env` after the seed commit (the dirty-tree scenario). */
   dirty?: boolean;
 }) {
@@ -88,6 +92,10 @@ case "$1 $2" in
     printf '{"services":{"web":{"image":%s}}}\\n' ${JSON.stringify(JSON.stringify(opts.webImage ?? "pew:standalone"))}
     exit 0 ;;
   "compose ps")
+    if [ ${JSON.stringify(opts.composePsFails ?? false)} = "true" ]; then
+      echo "compose: project not found" >&2
+      exit 1
+    fi
     if [ "\${3:-}" = "-q" ]; then
       echo ${JSON.stringify(containerId)}
     else
@@ -101,7 +109,12 @@ case "$1 $2" in
     exit 0 ;;
   "inspect --format")
     case "$*" in
-      *"{{.Image}}"*) echo "5a1b2c3d4e5f" ;;
+      *"{{.Image}}"*)
+        if [ ${JSON.stringify(opts.imageInspectFails ?? false)} = "true" ]; then
+          echo "Error: No such object" >&2
+          exit 1
+        fi
+        echo "5a1b2c3d4e5f" ;;
     esac
     exit 0 ;;
   "inspect ${containerId}")
@@ -395,6 +408,26 @@ describe("selfhost upgrade.sh", () => {
     // …and the tag happens BEFORE the build, so the build's overwrite of
     // :local cannot lose the old image.
     expect(argv.indexOf("tag 5a1b2c3d4e5f")).toBeLessThan(argv.indexOf("compose build"));
+  });
+
+  it("aborts when the running container's image cannot be inspected", async () => {
+    // A container is running but `docker inspect` fails: continuing would
+    // build and restart WITHOUT updating the :previous tags, so a later
+    // rollback would restore a stale or missing image. Failure is not "no
+    // container" — that is only a first-ever install.
+    const f = fixture({ imageInspectFails: true });
+    const { code, out } = await f.run(["--skip-backup"]);
+    expect(code, out).not.toBe(0);
+    expect(out).toContain("rollback");
+    expect(readFileSync(f.argvLog, "utf8")).not.toContain("compose build");
+  });
+
+  it("aborts when the container list itself fails", async () => {
+    const f = fixture({ composePsFails: true });
+    const { code, out } = await f.run(["--skip-backup"]);
+    expect(code, out).not.toBe(0);
+    expect(out).toContain("rollback");
+    expect(readFileSync(f.argvLog, "utf8")).not.toContain("compose build");
   });
 
   it("tags the running images after a pre-warm, not the pre-warm build", async () => {
