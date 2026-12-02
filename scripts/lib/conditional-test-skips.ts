@@ -43,30 +43,44 @@ interface OxcNode {
   [key: string]: unknown;
 }
 
-/** Local names bound to a test root by `import { it as t } from ...`. */
-function collectLocalRoots(node: OxcNode | null | undefined, roots: Set<string>): void {
+/**
+ * Local names bound to a test root: `import { it as t } from ...`, a
+ * namespace import (`import * as vt from "vitest"`, with `vt.<root>` then
+ * recognised by the chain walker), and a variable alias (`const t = it`).
+ */
+function collectLocalRoots(node: OxcNode | null | undefined, roots: Set<string>, namespaces: Set<string>): void {
   if (!node || typeof node !== "object") return;
   if (node.type === "ImportDeclaration" && Array.isArray(node.specifiers)) {
     for (const spec of node.specifiers) {
+      if (spec?.type === "ImportNamespaceSpecifier") {
+        const local = spec.local?.name;
+        if (local) namespaces.add(local);
+        continue;
+      }
       if (spec?.type !== "ImportSpecifier") continue;
       const imported = spec.imported?.name ?? (typeof spec.imported?.value === "string" ? spec.imported.value : undefined);
       const local = spec.local?.name;
       if (imported && local && TEST_ROOTS.has(imported)) roots.add(local);
     }
   }
+  if (node.type === "VariableDeclarator") {
+    const local = (node.id as OxcNode | undefined)?.name;
+    const init = node.init as OxcNode | undefined;
+    if (local && init?.type === "Identifier" && roots.has(init.name ?? "")) roots.add(local);
+  }
   for (const key in node) {
     if (key === "loc" || key === "start" || key === "end" || key === "type") continue;
     const value = (node as Record<string, unknown>)[key];
     if (Array.isArray(value)) {
-      for (const item of value) collectLocalRoots(item as OxcNode, roots);
+      for (const item of value) collectLocalRoots(item as OxcNode, roots, namespaces);
     } else if (value && typeof value === "object" && "type" in (value as object)) {
-      collectLocalRoots(value as OxcNode, roots);
+      collectLocalRoots(value as OxcNode, roots, namespaces);
     }
   }
 }
 
 /** True when `node` is a member chain rooted at a test-defining identifier. */
-function isTestRootedChain(node: OxcNode | undefined, roots: Set<string>): boolean {
+function isTestRootedChain(node: OxcNode | undefined, roots: Set<string>, namespaces: Set<string>): boolean {
   let cur = node;
   while (cur) {
     if (
@@ -79,6 +93,14 @@ function isTestRootedChain(node: OxcNode | undefined, roots: Set<string>): boole
     }
     if (cur.type === "Identifier") return roots.has(cur.name ?? "");
     if (cur.type === "MemberExpression") {
+      // `vt.it.skipIf` — a namespace import's member chain only counts when
+      // the member it hangs off is itself a test root (`vt.it`, not `vt.x`).
+      const name = propertyName(cur);
+      const object = cur.object;
+      if (name && TEST_ROOTS.has(name) && object?.type === "Identifier" &&
+          namespaces.has(object.name ?? "")) {
+        return true;
+      }
       cur = cur.object;
       continue;
     }
@@ -104,11 +126,11 @@ function propertyName(node: OxcNode): string | null {
 }
 
 /** Returns the flagged modifier name when `node` is `it.skipIf`-shaped. */
-function conditionalModifier(node: OxcNode | undefined, roots: Set<string>): string | null {
+function conditionalModifier(node: OxcNode | undefined, roots: Set<string>, namespaces: Set<string>): string | null {
   if (node?.type !== "MemberExpression") return null;
   const name = propertyName(node);
   if (name === null || !CONDITIONAL_MODIFIERS.has(name)) return null;
-  if (!isTestRootedChain(node.object, roots)) return null;
+  if (!isTestRootedChain(node.object, roots, namespaces)) return null;
   return name;
 }
 
@@ -135,11 +157,12 @@ function collect(
   node: OxcNode | null | undefined,
   src: string,
   roots: Set<string>,
+  namespaces: Set<string>,
   out: Violation[],
 ): void {
   if (!node || typeof node !== "object") return;
   if (node.type === "CallExpression") {
-    const modifier = conditionalModifier(node.callee, roots);
+    const modifier = conditionalModifier(node.callee, roots, namespaces);
     if (modifier) {
       const startPos = node.start ?? 0;
       const line = node.loc?.start.line ?? posToLine(src, startPos);
@@ -156,9 +179,9 @@ function collect(
     if (key === "loc" || key === "start" || key === "end" || key === "type") continue;
     const value = (node as Record<string, unknown>)[key];
     if (Array.isArray(value)) {
-      for (const item of value) collect(item as OxcNode, src, roots, out);
+      for (const item of value) collect(item as OxcNode, src, roots, namespaces, out);
     } else if (value && typeof value === "object" && "type" in (value as object)) {
-      collect(value as OxcNode, src, roots, out);
+      collect(value as OxcNode, src, roots, namespaces, out);
     }
   }
 }
@@ -170,8 +193,11 @@ export function scanSource(filePath: string, src: string): Violation[] {
     throw new Error(r.errors.map((e) => e.message).join("; "));
   }
   const roots = new Set(TEST_ROOTS);
-  collectLocalRoots(r.program as unknown as OxcNode, roots);
+  const namespaces = new Set<string>();
+  // Two passes so a variable alias of an alias (`const t2 = t`) resolves.
+  collectLocalRoots(r.program as unknown as OxcNode, roots, namespaces);
+  collectLocalRoots(r.program as unknown as OxcNode, roots, namespaces);
   const out: Violation[] = [];
-  collect(r.program as unknown as OxcNode, src, roots, out);
+  collect(r.program as unknown as OxcNode, src, roots, namespaces, out);
   return out.sort((a, b) => a.line - b.line || a.col - b.col);
 }

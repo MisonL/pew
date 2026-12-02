@@ -27,6 +27,24 @@ describe("conditional test skip scanner", () => {
     expect(v).toHaveLength(1);
   });
 
+  it("flags a namespace import", () => {
+    // `import * as vt from "vitest"; vt.it.skipIf(...)` rooted the chain at
+    // `vt`, which was not in the root set, so both Biome and this gate passed.
+    const v = scan('import * as vt from "vitest";\nvt.it.skipIf(!ok)("x", () => {});');
+    expect(v).toHaveLength(1);
+    expect(v[0]!.snippet).toContain("vt.it.skipIf");
+  });
+
+  it("flags a variable alias of a test root", () => {
+    const v = scan('import { it } from "vitest";\nconst t = it;\nt.skipIf(!ok)("x", () => {});');
+    expect(v).toHaveLength(1);
+  });
+
+  it("does not flag a namespace member that is not a test root", () => {
+    const v = scan('import * as vt from "vitest";\nvt.expect.skipIf(true)("x");');
+    expect(v).toHaveLength(0);
+  });
+
   it("ignores modifiers on objects that are not test roots", () => {
     const v = scan(
       'import { it } from "vitest";\nconst foo = { skipIf: () => {} };\nfoo.skipIf(true)("x", () => {});\nit("fine", () => {});',
