@@ -3277,6 +3277,155 @@ describe("executeSync", () => {
     expect(totalInput).toBe(5400); // replaced, not 10800
   });
 
+  it("defers a database that stays unreadable after its cursor entry is lost", async () => {
+    // A lost DB cursor triggers a clear-and-rescan. If the database still
+    // cannot be read in that rescan, every later run repeated the whole
+    // rescan (the replay-restart flag was only wired for the file path), so
+    // the six-hour window never engaged for databases.
+    const rows = [
+      { id: "ses-h1", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const claudeRoot = join(dataDir, ".claude");
+    await mkdir(join(claudeRoot, "projects", "proj-db-lost"), { recursive: true });
+    await writeFile(join(claudeRoot, "projects", "proj-db-lost", "session.jsonl"), `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const dbDir = join(dataDir, "hermes");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "state.db");
+    await writeFile(dbPath, "dummy");
+
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: dbPath };
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows) });
+
+    // File cursors stay; only the database's cursor entry is lost.
+    const cursorsPath = join(stateDir, "cursors.json");
+    const original = JSON.parse(await readFile(cursorsPath, "utf-8")) as Record<string, unknown>;
+    delete original.hermesSqlite;
+    await writeFile(cursorsPath, JSON.stringify(original));
+
+    const failing = () => ({
+      querySessions: () => { throw new Error("Simulated read failure"); },
+      close: () => {},
+    });
+    const warnings: string[] = [];
+    const run = async (db: ReturnType<typeof failing>) => {
+      warnings.length = 0;
+      await executeSync({ ...opts, openHermesDb: db, onProgress: (event) => {
+        if (event.phase === "warn" && event.message) warnings.push(event.message);
+      } });
+      return warnings.slice();
+    };
+
+    const first = await run(failing);
+    expect(first.some((m) => m.includes("cursor entry lost — restarting as full scan"))).toBe(true);
+    const cur = JSON.parse(await readFile(cursorsPath, "utf-8")) as {
+      replayDeferred?: Record<string, { fingerprint: string; at: number }>;
+    };
+    expect(cur.replayDeferred?.[dbPath]).toBeDefined();
+
+    // Still unreadable, unchanged: the deferral skips the rescan.
+    const second = await run(failing);
+    expect(second.some((m) => m.includes("could not be re-read by a full scan"))).toBe(true);
+    expect(second.some((m) => m.includes("cursor entry lost"))).toBe(false);
+
+    const totalInput = (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+    expect(totalInput).toBe(5400);
+  });
+
+  it("retries a deferred database whose file changed in place", async () => {
+    // A rollback-journal SQLite file is written without a -wal sidecar and
+    // keeps its inode: the fingerprint must cover the main file's size and
+    // mtime, or a repaired database keeps being skipped for the whole window.
+    const rows = [
+      { id: "ses-h1", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const claudeRoot = join(dataDir, ".claude");
+    await mkdir(join(claudeRoot, "projects", "proj-db-changed"), { recursive: true });
+    await writeFile(join(claudeRoot, "projects", "proj-db-changed", "session.jsonl"), `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const dbDir = join(dataDir, "hermes");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "state.db");
+    await writeFile(dbPath, "dummy");
+
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: dbPath };
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows) });
+
+    const cursorsPath = join(stateDir, "cursors.json");
+    const original = JSON.parse(await readFile(cursorsPath, "utf-8")) as Record<string, unknown>;
+    delete original.hermesSqlite;
+    await writeFile(cursorsPath, JSON.stringify(original));
+
+    const failing = () => ({
+      querySessions: () => { throw new Error("Simulated read failure"); },
+      close: () => {},
+    });
+    await executeSync({ ...opts, openHermesDb: failing });
+    const deferred = JSON.parse(await readFile(cursorsPath, "utf-8")) as {
+      replayDeferred?: Record<string, { fingerprint: string; at: number }>;
+    };
+    expect(deferred.replayDeferred?.[dbPath]).toBeDefined();
+
+    // Same inode, different content: the deferral must not skip the retry.
+    await writeFile(dbPath, "dummy-after-repair");
+    const warnings: string[] = [];
+    await executeSync({ ...opts, openHermesDb: failing, onProgress: (event) => {
+      if (event.phase === "warn" && event.message) warnings.push(event.message);
+    } });
+    expect(warnings.some((m) => m.includes("cursor entry lost — restarting as full scan"))).toBe(true);
+  });
+
+  it("keeps carried database rows from being summed again when the database was unavailable", async () => {
+    // Cursors lost while the database file is missing: the pre-check drops
+    // the driver, so no driver.run() throw ever marks the source known. On
+    // recovery the incremental run read the whole cumulative table from a
+    // zero baseline and SUMmed it onto the carried rows — a local doubling
+    // the server's absolute upsert cannot undo.
+    const rows = [
+      { id: "ses-h1", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const claudeRoot = join(dataDir, ".claude");
+    await mkdir(join(claudeRoot, "projects", "proj-db-unavailable"), { recursive: true });
+    await writeFile(join(claudeRoot, "projects", "proj-db-unavailable", "session.jsonl"), `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const dbDir = join(dataDir, "hermes");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "state.db");
+    await writeFile(dbPath, "dummy");
+
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: dbPath };
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows) });
+    const totalInput = async () => (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+    expect(await totalInput()).toBe(5400);
+
+    // State loss, and the database is not on disk for that full scan.
+    const cursorsPath = join(stateDir, "cursors.json");
+    await rm(cursorsPath, { force: true });
+    await rm(dbPath, { force: true });
+    const lostWarnings: string[] = [];
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows), onProgress: (event) => {
+      if (event.phase === "warn" && event.message) lostWarnings.push(event.message);
+    } });
+    // The queue keeps the carried rows, and the source is marked known so
+    // the first run that can read the database again replaces instead of sums.
+    expect(await totalInput()).toBe(5400);
+    expect(lostWarnings.some((m) => m.includes("Carried records"))).toBe(true);
+    const afterLoss = JSON.parse(await readFile(cursorsPath, "utf-8")) as {
+      knownDbSources?: Record<string, true>;
+    };
+    expect(afterLoss.knownDbSources?.["hermesSqlite:default"]).toBe(true);
+
+    // The database returns: the recovery run takes the replay (replace).
+    await writeFile(dbPath, "dummy");
+    const recoveryWarnings: string[] = [];
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows), onProgress: (event) => {
+      if (event.phase === "warn" && event.message) recoveryWarnings.push(event.message);
+    } });
+    expect(recoveryWarnings.some((m) => m.includes("cursor entry lost — restarting as full scan"))).toBe(true);
+    expect(await totalInput()).toBe(5400); // not 10400
+  });
+
 
   it("should warn when Hermes DB exists but openHermesDb is not provided", async () => {
     const dbDir = join(dataDir, "hermes");

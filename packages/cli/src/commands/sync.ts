@@ -39,7 +39,10 @@ const REPLAY_DEFER_TTL_MS = 6 * 60 * 60 * 1000;
 async function databaseFingerprint(dbPath: string): Promise<string> {
   const main = await stat(dbPath).catch(() => null);
   const wal = await stat(`${dbPath}-wal`).catch(() => null);
-  return `${main?.ino ?? 0}:${wal?.ino ?? 0}:${wal?.size ?? 0}:${wal?.mtimeMs ?? 0}`;
+  // The main file's size and mtime are part of the identity: a rollback-journal
+  // database (no -wal sidecar) is rewritten in place and keeps its inode, and
+  // leaving it out skipped a repaired database for the whole window.
+  return `${main?.ino ?? 0}:${main?.size ?? 0}:${main?.mtimeMs ?? 0}:${wal?.ino ?? 0}:${wal?.size ?? 0}:${wal?.mtimeMs ?? 0}`;
 }
 
 /** Identity of a file's current version, for the replay deferral window. */
@@ -1000,6 +1003,18 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // avoiding the need for double-open detection after the fact.
   let activeDbDrivers = dbDrivers;
 
+  // The prior queue rows, read once: a DB driver that fails (or is dropped by
+  // the pre-checks below) leaves its old rows behind as carried records, and
+  // the guards need to know whether this source has such rows.
+  const priorQueueRows = initialCursorEmpty
+    ? (await queue.readFromOffset(0)).records
+    : [];
+
+  // Database sources the pre-checks drop this run. A dropped driver never
+  // reaches driver.run(), so the catch that marks a carried source known
+  // cannot fire either; the marking block after the pre-checks closes that.
+  const filteredDbSources: Array<{ key: string; source: "opencode" | "hermes"; name: string }> = [];
+
   // OpenCode pre-check
   if (opts.openCodeDbPath) {
     const dbStat = await stat(opts.openCodeDbPath).catch(() => null);
@@ -1008,6 +1023,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       // still be counted as one scanned DB in the summary. The Hermes
       // pre-check below already drops its missing databases this way.
       activeDbDrivers = activeDbDrivers.filter((d) => d.source !== "opencode");
+      filteredDbSources.push({ key: "openCodeSqlite", source: "opencode", name: "OpenCode SQLite" });
     } else {
       if (!opts.openMessageDb) {
         // Case 1: DB file exists but SQLite adapter is missing (native module not available)
@@ -1023,6 +1039,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         });
         // Skip only OpenCode driver, keep other DB drivers (e.g. Hermes)
         activeDbDrivers = activeDbDrivers.filter((d) => d.source !== "opencode");
+        filteredDbSources.push({ key: "openCodeSqlite", source: "opencode", name: "OpenCode SQLite" });
       } else {
         // Case 2: Both provided — pre-probe if factory returns null
         const handle = opts.openMessageDb(opts.openCodeDbPath);
@@ -1039,6 +1056,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
           });
           // Skip only OpenCode driver, keep other DB drivers (e.g. Hermes)
           activeDbDrivers = activeDbDrivers.filter((d) => d.source !== "opencode");
+          filteredDbSources.push({ key: "openCodeSqlite", source: "opencode", name: "OpenCode SQLite" });
         } else {
           handle.close();
         }
@@ -1093,13 +1111,31 @@ async function executeSyncScan(opts: InternalSyncOptions & {
     const hermesDriver = d as typeof d & { dbKey?: string };
     return hermesDriver.dbKey && validHermesDbKeys.has(hermesDriver.dbKey);
   });
+  for (const { dbKey } of allHermesDbs) {
+    if (!validHermesDbKeys.has(dbKey)) {
+      filteredDbSources.push({ key: `hermesSqlite:${dbKey}`, source: "hermes", name: `Hermes SQLite (${dbKey})` });
+    }
+  }
 
-  // The prior queue rows, read once: a DB driver that fails leaves its old
-  // rows behind as carried records, and the guard below needs to know
-  // whether this source has such rows.
-  const priorQueueRows = initialCursorEmpty
-    ? (await queue.readFromOffset(0)).records
-    : [];
+  // A dropped driver leaves its carried rows without a cursor. Mark the
+  // source known so the first run that can read the database again takes
+  // the "cursor entry lost" replay (a replace). Unmarked, that run has no
+  // cursor AND no guard: it reads the whole cumulative table from a zero
+  // baseline and SUMs it onto the carried rows — a local doubling the
+  // server's absolute upsert cannot undo.
+  if (initialCursorEmpty) {
+    for (const { key, source, name } of filteredDbSources) {
+      if (!priorQueueRows.some((record) => record.source === source)) continue;
+      const knownDb: Record<string, true> = cursors.knownDbSources ?? {};
+      knownDb[key] = true;
+      cursors.knownDbSources = knownDb;
+      onProgress?.({
+        source,
+        phase: "warn",
+        message: `Carried records for ${name} are kept while it cannot be read; the next sync that can read it will replace them instead of adding to them`,
+      });
+    }
+  }
 
   for (const driver of activeDbDrivers) {
     const key = sourceKey(driver.source);
@@ -1172,7 +1208,10 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         files: {},
         updatedAt: null,
       });
-      return executeSyncInternal(opts);
+      // This rescan IS the replay the carried rows were owed. Flagging it
+      // lets a database that still cannot be read here write the deferral
+      // window; without it every later run repeated the whole rescan.
+      return executeSyncInternal({ ...opts, replayRestart: true });
     }
 
     let result: Awaited<ReturnType<typeof driver.run>>;
