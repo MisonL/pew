@@ -45,16 +45,20 @@ interface OxcNode {
 
 /**
  * Local names bound to a test root: `import { it as t } from ...`, a
- * namespace import (`import * as vt from "vitest"`, with `vt.<root>` then
- * recognised by the chain walker), and a variable alias (`const t = it`).
+ * namespace import of vitest (`import * as vt from "vitest"`, with
+ * `vt.<root>` then recognised by the chain walker), and a variable alias
+ * (`const t = it`, `const t = vt.it`). Other modules' namespace imports are
+ * not test namespaces — `import * as utils from "./utils"` followed by
+ * `utils.test.skipIf(...)` is not a vitest call.
  */
 function collectLocalRoots(node: OxcNode | null | undefined, roots: Set<string>, namespaces: Set<string>): void {
   if (!node || typeof node !== "object") return;
   if (node.type === "ImportDeclaration" && Array.isArray(node.specifiers)) {
+    const fromVitest = node.source?.value === "vitest";
     for (const spec of node.specifiers) {
       if (spec?.type === "ImportNamespaceSpecifier") {
         const local = spec.local?.name;
-        if (local) namespaces.add(local);
+        if (local && fromVitest) namespaces.add(local);
         continue;
       }
       if (spec?.type !== "ImportSpecifier") continue;
@@ -67,6 +71,15 @@ function collectLocalRoots(node: OxcNode | null | undefined, roots: Set<string>,
     const local = (node.id as OxcNode | undefined)?.name;
     const init = node.init as OxcNode | undefined;
     if (local && init?.type === "Identifier" && roots.has(init.name ?? "")) roots.add(local);
+    // `const t = vt.it` — a member alias of a namespace's test root, which
+    // the chain walker used to stop at.
+    if (local && init?.type === "MemberExpression") {
+      const name = propertyName(init);
+      if (name && TEST_ROOTS.has(name) && init.object?.type === "Identifier" &&
+          namespaces.has(init.object.name ?? "")) {
+        roots.add(local);
+      }
+    }
   }
   for (const key in node) {
     if (key === "loc" || key === "start" || key === "end" || key === "type") continue;

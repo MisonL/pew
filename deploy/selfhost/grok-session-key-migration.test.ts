@@ -28,6 +28,17 @@ function run(db: DatabaseSync): void {
   db.exec(readFileSync(MIGRATION, "utf8"));
 }
 
+/** Statements in file order, comment lines removed. */
+function statements(): string[] {
+  return readFileSync(MIGRATION, "utf8")
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n")
+    .split(";")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
 describe("035-grok-session-key-prefix", () => {
   it("renames a bare grok key when no prefixed row exists", () => {
     const db = fixture();
@@ -91,5 +102,42 @@ describe("035-grok-session-key-prefix", () => {
     expect(db.prepare("SELECT session_key FROM session_records").all()).toEqual([
       { session_key: "grok:sid-1" },
     ]);
+  });
+
+  it("keeps another source's row that occupies the prefixed key", () => {
+    // The prefixed key is UNIQUE(user_id, session_key) across sources. A row
+    // from another source that happens to spell `grok:<sid>` must not be
+    // deleted to make room — sources are isolated, and the Worker refuses to
+    // mix them anyway.
+    const db = fixture();
+    db.exec("INSERT INTO session_records VALUES ('u1', 'grok:sid-1', 'claude-code', '2026-05-01')");
+    db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'grok', '2026-04-01')");
+
+    run(db);
+
+    expect(
+      db.prepare("SELECT session_key, source, snapshot_at FROM session_records ORDER BY source").all(),
+    ).toEqual([
+      { session_key: "grok:sid-1", source: "claude-code", snapshot_at: "2026-05-01" },
+      { session_key: "sid-1", source: "grok", snapshot_at: "2026-04-01" },
+    ]);
+  });
+
+  it("keeps the newest snapshot when an old client writes during the migration", () => {
+    // An old CLI can insert a bare row between the migration's statements.
+    // The fold must not REPLACE the newer prefixed snapshot with that row.
+    const db = fixture();
+    db.exec("INSERT INTO session_records VALUES ('u1', 'grok:sid-1', 'grok', '2026-04-01')");
+    db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'grok', '2026-03-01')");
+    const stmts = statements();
+    // 1: drop a stale prefixed row; 2: drop bare rows already covered.
+    db.exec(stmts[0]!);
+    db.exec(stmts[1]!);
+    db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'grok', '2026-03-15')");
+    for (const stmt of stmts.slice(2)) db.exec(stmt);
+
+    expect(
+      db.prepare("SELECT session_key, snapshot_at FROM session_records WHERE source = 'grok'").all(),
+    ).toContainEqual({ session_key: "grok:sid-1", snapshot_at: "2026-04-01" });
   });
 });

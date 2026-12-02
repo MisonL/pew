@@ -217,15 +217,27 @@ tag_for_rollback() {
     set -- $pair
     service=$1
     target=$2
-    container=$(docker compose ps -q "$service" 2>/dev/null) || container=""
+    # A failing engine call is not "no container": only an empty answer from
+    # a successful `compose ps` may skip the tag (first-ever install). Silently
+    # mapping the error to "" used to build and restart without refreshing
+    # :previous, so the documented rollback restored a stale image.
+    if ! container=$(docker compose ps -q "$service"); then
+      echo "ERROR: could not list the '$service' container for the rollback tag; refusing to upgrade without a verified rollback target" >&2
+      exit 1
+    fi
     if [ -z "$container" ]; then
       # No running container (first-ever install): nothing to roll back to.
       continue
     fi
-    image=$(docker inspect --format '{{.Image}}' "$container" 2>/dev/null) || image=""
-    if [ -n "$image" ]; then
-      run docker tag "$image" "$target"
+    if ! image=$(docker inspect --format '{{.Image}}' "$container"); then
+      echo "ERROR: could not inspect the image running in '$service' ($container) for the rollback tag; refusing to upgrade without a verified rollback target" >&2
+      exit 1
     fi
+    if [ -z "$image" ]; then
+      echo "ERROR: the running '$service' container ($container) has no image id; refusing to upgrade without a verified rollback target" >&2
+      exit 1
+    fi
+    run docker tag "$image" "$target"
   done
 }
 if [ "${PEW_UPGRADE_NO_RESTART:-0}" = "1" ]; then

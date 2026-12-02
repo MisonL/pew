@@ -40,6 +40,18 @@ describe("conditional test skip scanner", () => {
     expect(v).toHaveLength(1);
   });
 
+  it("flags a member alias of a namespace test root", () => {
+    const v = scan('import * as vt from "vitest";\nconst t = vt.it;\nt.skipIf(!ok)("x", () => {});');
+    expect(v).toHaveLength(1);
+  });
+
+  it("does not treat another module's namespace import as a test namespace", () => {
+    // The namespace registration ignored the import source, so an ordinary
+    // `utils.test.skipIf(...)` member chain was flagged and blocked commits.
+    const v = scan('import * as utils from "./utils";\nutils.test.skipIf(true)("x", () => {});');
+    expect(v).toHaveLength(0);
+  });
+
   it("does not flag a namespace member that is not a test root", () => {
     const v = scan('import * as vt from "vitest";\nvt.expect.skipIf(true)("x");');
     expect(v).toHaveLength(0);

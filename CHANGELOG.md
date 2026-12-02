@@ -42,16 +42,27 @@
     not a real flag, so the tag step never ran and no `:previous` image
     ever existed (the test fake accepted every argument). A `--no-restart`
     pre-warm no longer tags, provenance verification covers the migrate
-    image too, and the README documents both.
+    image too, a failing `compose ps`/`inspect` aborts the upgrade instead
+    of skipping the rollback tags, and the README documents both.
   - A migration (`035-grok-session-key-prefix.sql`) folds legacy bare grok
     session keys into the prefixed ones, so an old session does not count
-    twice after the key change.
+    twice after the key change. It keeps the later snapshot, never renames
+    a bare row over another source's row that happens to occupy the
+    prefixed key (the previous `UPDATE OR REPLACE` deleted it), and a
+    mixed-version insert between its statements cannot roll a newer
+    snapshot back.
   - Sync no longer replays the same unreadable file (or database) on every
     run: one clear-and-rescan is paid, then an unchanged failing source is
     skipped for up to six hours or until it changes. A DB driver failing in
     a full scan now marks its source known so the next run replaces rather
     than SUMs, and both DB token drivers expose their database path so the
     deferral window covers databases too.
+  - Sync can no longer SUM a database onto rows it cannot fully account
+    for: a profile missing from path discovery during a cursor-loss scan
+    leaves a source-level marker so the database's first reappearance
+    replays (a replace), and a full scan that could not read every database
+    of a source keeps the previous bucket totals instead of writing a
+    partial aggregate over them.
   - Admin team lists carry the requester's own role; public rankings and the
     profile page treat an email-shaped legacy name as absent; worker-read
     usage and session handlers canonicalize bare day bounds.
@@ -67,11 +78,14 @@
 - Round 66 build and gates: the `ws` override moves to `^8.23.0`
   (GHSA-37g9-w4hg-h9qr), and the stale picomatch ignore leaves
   `osv-scanner.toml` now that an upstream fix ships. `bun run test:e2e:cli`
-  runs as its own CI job (the CLI command entry points are excluded from unit
-  coverage on the grounds that this lane covers them, and it ran nowhere).
+  runs as its own CI job (the sync/status/reset command entry points are
+  excluded from unit coverage on the grounds that this lane covers them, and
+  it ran nowhere; init/update/notify stay excluded but are exercised by
+  focused unit tests).
   The conditional-test-skip gate also recognises namespace imports
   (`import * as vt from "vitest"; vt.it.skipIf(...)`) and variable aliases
-  (`const t = it`). The Caddy overlay's node-version comment matches the
+  (`const t = it`, `const t = vt.it`), and only treats vitest's namespace
+  as a test namespace. The Caddy overlay's node-version comment matches the
   Dockerfile pin (26.12.1).
 - Docs corrected after round 64: `PRIVACY.md` now documents the usage-evidence
   and accounting-detail payloads and the queue, cursor and credential files
