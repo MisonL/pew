@@ -99,6 +99,11 @@ case "$1 $2" in
       fi
     fi
     exit 0 ;;
+  "inspect --format")
+    case "$*" in
+      *"{{.Image}}"*) echo "5a1b2c3d4e5f" ;;
+    esac
+    exit 0 ;;
   "inspect ${containerId}")
     case "$*" in
       *"image.revision"*) echo ${JSON.stringify(opts.reportedRevision ?? head)} ;;
@@ -268,8 +273,10 @@ describe("selfhost upgrade.sh", () => {
     // and the dry-run guard is not what stopped the run.
     expect(log).toContain("RUN docker compose up -d");
     // No health wait or provenance check ran: the script exits right after
-    // the failure instead of polling a stack it knows is half-started.
-    expect(log).not.toContain("compose ps -q web");
+    // the failure instead of polling a stack it knows is half-started. The
+    // health probe reads .State.Health; the rollback-tag probe (which runs
+    // before the build) reads .Image, so it is not mistaken for a health poll.
+    expect(log).not.toContain("State.Health");
   });
 
   // backup.sh archives into a FIXED container path (/rqlite/file/backup.db)
@@ -379,11 +386,33 @@ describe("selfhost upgrade.sh", () => {
     const argv = readFileSync(f.argvLog, "utf8");
     // The README rollback runbook restores these tags; the script has to
     // create them, or a one-button upgrade leaves nothing to roll back to.
-    expect(argv).toContain("docker tag pew-selfhost:local pew-selfhost:previous");
-    expect(argv).toContain("docker tag pew:standalone pew:standalone.previous");
+    // The tag must name the image the container is RUNNING, not the mutable
+    // :local / :standalone names — a pre-warm or a failed `up -d` advances
+    // those names to a build that never ran.
+    expect(argv).toContain("tag 5a1b2c3d4e5f pew-selfhost:previous");
+    expect(argv).toContain("tag 5a1b2c3d4e5f pew:standalone.previous");
+    expect(argv).not.toContain("tag pew-selfhost:local");
     // …and the tag happens BEFORE the build, so the build's overwrite of
     // :local cannot lose the old image.
-    expect(argv.indexOf("docker tag pew:standalone")).toBeLessThan(argv.indexOf("compose build"));
+    expect(argv.indexOf("tag 5a1b2c3d4e5f")).toBeLessThan(argv.indexOf("compose build"));
+  });
+
+  it("tags the running images after a pre-warm, not the pre-warm build", async () => {
+    // A --no-restart pre-warm advances :local to a build the containers are
+    // not running. The next restarting upgrade used to tag that build as
+    // :previous, so a rollback restored a never-run version instead of the
+    // last known-good one.
+    const f = fixture({});
+    const prewarm = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1" });
+    expect(prewarm.code, prewarm.out).toBe(0);
+    expect(readFileSync(f.argvLog, "utf8")).not.toContain("tag ");
+
+    const { code, out } = await f.run(["--skip-backup"]);
+    expect(code, out).toBe(0);
+    const argv = readFileSync(f.argvLog, "utf8");
+    expect(argv).toContain("tag 5a1b2c3d4e5f pew-selfhost:previous");
+    expect(argv).toContain("tag 5a1b2c3d4e5f pew:standalone.previous");
+    expect(argv).not.toContain("tag pew-selfhost:local");
   });
 
   it("leaves the rollback tags alone during a pre-warm build", async () => {
