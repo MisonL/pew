@@ -3,6 +3,29 @@
 ## Unreleased
 
 ### Fixed
+- Round 66 fixes:
+  - A database that was unavailable while a lost-cursor full scan ran no
+    longer gets its whole cumulative table SUMmed onto the carried queue rows
+    when it comes back: the pre-check now marks the source known (and warns)
+    so the recovery run replaces instead of adding. The DB cursor-loss rescan
+    also passes `replayRestart`, so a still-unreadable database now honours
+    the six-hour deferral window instead of repeating a full rescan every run.
+    The deferral fingerprint covers the main file's size and mtime, so a
+    repaired rollback-journal database is retried immediately.
+  - Migration `035-grok-session-key-prefix.sql` keeps the newer snapshot when
+    a bare grok row is newer than its prefixed counterpart (mixed-version
+    rollout), and folds via `UPDATE OR REPLACE` so a concurrent old-client
+    insert cannot abort it on the unique key.
+  - `upgrade.sh` tags the images the containers are actually running for
+    rollback, not the mutable `:local` / `:standalone` names: after a
+    `--no-restart` pre-warm (or a failed `up -d`) the old code pointed
+    `:previous` at a build that never ran. The migrate image's version label
+    is verified too.
+  - The Worker keeps the record with the greatest `snapshot_at` when a request
+    carries the same session key twice (the rule the CLI dedups by), rather
+    than blindly keeping the last occurrence.
+  - worker-read validates `source`/`deviceId` on the usage handlers and names
+    the real problem when a session window bound is malformed.
 - Round 65 fixes:
   - Session refusal receipts reach the CLI on the deployed path: the Next.js
     session ingest route used to synthesize `ingested` and drop the Worker's
@@ -41,6 +64,15 @@
     user id.
 
 ### Changed
+- Round 66 build and gates: the `ws` override moves to `^8.23.0`
+  (GHSA-37g9-w4hg-h9qr), and the stale picomatch ignore leaves
+  `osv-scanner.toml` now that an upstream fix ships. `bun run test:e2e:cli`
+  runs as its own CI job (the CLI command entry points are excluded from unit
+  coverage on the grounds that this lane covers them, and it ran nowhere).
+  The conditional-test-skip gate also recognises namespace imports
+  (`import * as vt from "vitest"; vt.it.skipIf(...)`) and variable aliases
+  (`const t = it`). The Caddy overlay's node-version comment matches the
+  Dockerfile pin (26.12.1).
 - Docs corrected after round 64: `PRIVACY.md` now documents the usage-evidence
   and accounting-detail payloads and the queue, cursor and credential files
   under `~/.config/pew/`, and says the project-reference gateway refuses a

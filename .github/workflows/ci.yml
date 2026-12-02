@@ -63,6 +63,20 @@ jobs:
         "P1": {"status": "na", "reason": "monorepo 根为 private；CLI 发布走授权流程与 npm publish --dry-run，无 ci:package 脚本"},
         "Z1": {"status": "impl"}}
 
+  # vitest.config.ts excludes the CLI command entry points because CLI E2E
+  # covers them; this job is that lane. Without it the lane ran nowhere and
+  # the exclusion claimed coverage no gate provided.
+  cli-e2e:
+    name: "CLI E2E"
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: nocoo/base-ci/.github/workflows/test-job.yml@1ea10ecab22b72512399485391603fe03a161016  # v2026.12
+    with:
+      runtime-version: "1.4.4"
+      install-policy: blocked
+      timeout-minutes: 30
+      pre-command: bun run build
+      command: bun run test:e2e:cli
+
   container-smoke:
     name: "Linux Image Native and Startup Smoke"
     uses: nocoo/base-ci/.github/workflows/test-job.yml@1ea10ecab22b72512399485391603fe03a161016  # v2026.12

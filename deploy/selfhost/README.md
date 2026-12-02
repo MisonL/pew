@@ -870,7 +870,7 @@ docker compose up -d
 它还拒绝在仓库有未提交改动时执行（`PEW_UPGRADE_ALLOW_DIRTY=1` 可显式放行，但此时 revision 标签不再描述所构建的树），并在 `compose up` **之前**校验刚构建两个镜像的 revision/version 标签。
 
 - `--skip-backup` 跳过备份；`--dry-run` 只打印将执行的命令。
-- `PEW_UPGRADE_NO_RESTART=1` 只构建不重启（用于提前预热镜像）。该模式仍会校验刚构建镜像的 revision/version 标签，标签不对同样非零退出；它不碰运行中的容器，**也不打回滚标签**（预热会把 `:local` 换成新镜像，此时标 `:previous` 会让回滚恢复到预热的新代码）。
+- `PEW_UPGRADE_NO_RESTART=1` 只构建不重启（用于提前预热镜像）。该模式仍会校验刚构建镜像的 revision/version 标签，标签不对同样非零退出；它不碰运行中的容器，**也不打回滚标签**——回滚标签由下一次重启式升级按“正在运行容器的镜像”更新（不是按可变的 `:local` 名字，预构建不会把回滚目标换成未运行过的新镜像）。
 - 需要宿主上 git 与 node 可用（脚本用它们解析 revision 与 version）。
 - E2E 相关（仅在跑本仓库质量门时有用）：`PEW_E2E_BINDINGS_TIMEOUT_MS` 控制
   本地 D1/KV 绑定进程的**启动**上限（默认 1800s，足够宽松，一般不需要设；

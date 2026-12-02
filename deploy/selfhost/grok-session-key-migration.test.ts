@@ -54,6 +54,22 @@ describe("035-grok-session-key-prefix", () => {
     ).toEqual([{ session_key: "grok:sid-1", snapshot_at: "2026-04-01" }]);
   });
 
+  it("keeps the newer snapshot when a bare row is newer than its prefixed counterpart", () => {
+    // Mixed-version rollout: an old CLI keeps writing bare keys after the
+    // upgrade, so its bare row can be NEWER than the prefixed row an upgraded
+    // CLI wrote moments earlier. Deleting it unconditionally lost that newer
+    // snapshot for any session that never changes again.
+    const db = fixture();
+    db.exec("INSERT INTO session_records VALUES ('u1', 'grok:sid-1', 'grok', '2026-03-01')");
+    db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'grok', '2026-04-01')");
+
+    run(db);
+
+    expect(
+      db.prepare("SELECT session_key, snapshot_at FROM session_records").all(),
+    ).toEqual([{ session_key: "grok:sid-1", snapshot_at: "2026-04-01" }]);
+  });
+
   it("leaves other sources' keys untouched", () => {
     const db = fixture();
     db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'claude-code', '2026-03-01')");
