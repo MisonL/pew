@@ -1014,6 +1014,11 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // reaches driver.run(), so the catch that marks a carried source known
   // cannot fire either; the marking block after the pre-checks closes that.
   const filteredDbSources: Array<{ key: string; source: "opencode" | "hermes"; name: string }> = [];
+  // Sources whose database coverage this run is incomplete for (a database
+  // was dropped by a pre-check or its run() threw). A full scan of such a
+  // source sees only part of its cumulative tables, so its buckets must not
+  // replace richer carried ones.
+  const incompleteDbSources = new Set<Source>();
 
   // OpenCode pre-check
   if (opts.openCodeDbPath) {
@@ -1024,6 +1029,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       // pre-check below already drops its missing databases this way.
       activeDbDrivers = activeDbDrivers.filter((d) => d.source !== "opencode");
       filteredDbSources.push({ key: "openCodeSqlite", source: "opencode", name: "OpenCode SQLite" });
+      incompleteDbSources.add("opencode");
     } else {
       if (!opts.openMessageDb) {
         // Case 1: DB file exists but SQLite adapter is missing (native module not available)
@@ -1040,6 +1046,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         // Skip only OpenCode driver, keep other DB drivers (e.g. Hermes)
         activeDbDrivers = activeDbDrivers.filter((d) => d.source !== "opencode");
         filteredDbSources.push({ key: "openCodeSqlite", source: "opencode", name: "OpenCode SQLite" });
+        incompleteDbSources.add("opencode");
       } else {
         // Case 2: Both provided — pre-probe if factory returns null
         const handle = opts.openMessageDb(opts.openCodeDbPath);
@@ -1057,6 +1064,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
           // Skip only OpenCode driver, keep other DB drivers (e.g. Hermes)
           activeDbDrivers = activeDbDrivers.filter((d) => d.source !== "opencode");
           filteredDbSources.push({ key: "openCodeSqlite", source: "opencode", name: "OpenCode SQLite" });
+          incompleteDbSources.add("opencode");
         } else {
           handle.close();
         }
@@ -1114,6 +1122,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   for (const { dbKey } of allHermesDbs) {
     if (!validHermesDbKeys.has(dbKey)) {
       filteredDbSources.push({ key: `hermesSqlite:${dbKey}`, source: "hermes", name: `Hermes SQLite (${dbKey})` });
+      incompleteDbSources.add("hermes");
     }
   }
 
@@ -1134,6 +1143,25 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         phase: "warn",
         message: `Carried records for ${name} are kept while it cannot be read; the next sync that can read it will replace them instead of adding to them`,
       });
+    }
+    // Hermes profile databases are discovered only when their state.db still
+    // exists at scan time, so a profile that was missing during this loss
+    // fetch has no key to mark. Remember the source itself: the next run that
+    // sees a Hermes database without a cursor replays (a replace) instead of
+    // reading the whole cumulative table from a zero baseline and SUMming it
+    // onto the carried rows. The wildcard is dropped once a replay has
+    // rebuilt the queue, at which point an unseen key is genuinely new.
+    if (priorQueueRows.some((record) => record.source === "hermes")) {
+      const knownDb: Record<string, true> = cursors.knownDbSources ?? {};
+      if (!knownDb["hermesSqlite:*"]) {
+        knownDb["hermesSqlite:*"] = true;
+        cursors.knownDbSources = knownDb;
+        onProgress?.({
+          source: "hermes",
+          phase: "warn",
+          message: "A Hermes database may be missing from this scan; any database that appears without a cursor will be re-read as a full scan before its rows are trusted",
+        });
+      }
     }
   }
 
@@ -1182,7 +1210,11 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         ? `hermesSqlite:${hermesDbKey}`
           : `${driver.source}Sqlite`;
 
-    if (!initialCursorEmpty && !prevCursor && cursors.knownDbSources?.[dbSourceKey]) {
+    // The wildcard stands for profile databases that path discovery could not
+    // see during a cursor-loss fetch; it is as much a "previously synced"
+    // marker as a concrete key.
+    const knownByWildcard = isHermes && cursors.knownDbSources?.["hermesSqlite:*"];
+    if (!initialCursorEmpty && !prevCursor && (cursors.knownDbSources?.[dbSourceKey] || knownByWildcard)) {
       const driverPath = driver.dbPath;
       const deferEntry = driverPath ? cursors.replayDeferred?.[driverPath] : undefined;
       if (driverPath && deferEntry && deferEntry.fingerprint === await databaseFingerprint(driverPath)
@@ -1223,6 +1255,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         phase: "warn",
         message: `Skipping ${displayName}: ${err instanceof Error ? err.message : String(err)}`,
       });
+      incompleteDbSources.add(driver.source);
       // This source produced no cursor, so its full-scan rows were carried.
       // The next incremental run would read it from its zero baseline (the
       // whole cumulative table) and SUM that onto the carried row. Mark it
@@ -1606,7 +1639,34 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // unavailable) and for rotated files of a source it did read (absence is
   // not a removal; corrections arrive as zero-value records, which win here).
   // Antigravity and retired rows have their own partitions.
+  const carriedByKey = new Map<string, QueueRecord>();
+  for (const record of oldRecords) carriedByKey.set(tokenRecordKey(record), record);
   const scannedKeys = new Set(records.map(tokenRecordKey));
+  // A full scan of a source whose database coverage was incomplete (a
+  // database dropped by a pre-check, or one whose read threw) only sees part
+  // of that source's cumulative totals. Its aggregate for a bucket that also
+  // has a carried row must not replace that row: 5000 from the readable
+  // database would overwrite the 5200 the previous complete scan produced,
+  // and the server would permanently show the shortfall until every database
+  // is readable again. Keep the carried bucket; the next complete scan
+  // replaces it.
+  let keptPreviousBuckets = 0;
+  const effectiveRecords = initialCursorEmpty && incompleteDbSources.size > 0
+    ? records.map((record) => {
+        if (!incompleteDbSources.has(record.source)) return record;
+        const carried = carriedByKey.get(tokenRecordKey(record));
+        if (!carried) return record;
+        keptPreviousBuckets++;
+        return carried;
+      })
+    : records;
+  if (keptPreviousBuckets > 0) {
+    onProgress?.({
+      source: "all",
+      phase: "warn",
+      message: `${keptPreviousBuckets} bucket(s) keep their previous totals because a database could not be read in this full scan`,
+    });
+  }
   const carriedRecords = initialCursorEmpty
     ? oldRecords.filter((record) => record.source !== "antigravity" &&
       !isRetiredSource(record.source) && !scannedKeys.has(tokenRecordKey(record))) : [];
@@ -1639,7 +1699,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       message: `A full scan carried queue rows for ${parseFailedPaths.size} file(s) it could not re-read; the next sync will rescan instead of adding to them` });
   }
   let finalRecords = initialCursorEmpty
-    ? (fullScanFoundData ? [...records, ...carriedRecords, ...retiredRecords] : undefined)
+    ? (fullScanFoundData ? [...effectiveRecords, ...carriedRecords, ...retiredRecords] : undefined)
     : records.length > 0 ? aggregateRecords([...oldRecords, ...records]) : undefined;
   const previousAntigravity = opts.previousAntigravityRecords ?? [];
   const freshAntigravity = opts.antigravitySnapshot
@@ -1725,7 +1785,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   if (initialCursorEmpty) {
     // All records are dirty (fresh full scan). Carried rows were never
     // replaced by this scan, so they keep their pending upload intent.
-    const newKeys = [...records, ...carriedRecords].map(tokenRecordKey);
+    const newKeys = [...effectiveRecords, ...carriedRecords].map(tokenRecordKey);
     dirtyKeys = [...new Set(newKeys)];
   } else if (records.length > 0) {
     // Incremental with new data: SUM with existing queue records
@@ -1761,6 +1821,16 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // ---------- Save cursor state AFTER queue ----------
   // A durable absolute commit is recovered before the next parse or upload.
   // A crash between queue and cursor replacement cannot replay additive deltas.
+  // The wildcard only bridges the gap between a loss fetch that could not see
+  // every profile and the replay it forces. That replay rebuilt the queue from
+  // the raw databases it could reach and left a concrete marker for each; the
+  // earlier carried rows are gone, so an unseen profile key seen from now on
+  // is genuinely new and summing it is correct.
+  if (opts.replayRestart && cursors.knownDbSources?.["hermesSqlite:*"]) {
+    cursors.knownDbSources = Object.fromEntries(
+      Object.entries(cursors.knownDbSources).filter(([key]) => key !== "hermesSqlite:*"),
+    );
+  }
   cursors.accountingSchemaVersion = ACCOUNTING_SCHEMA_VERSION;
   cursors.updatedAt = new Date().toISOString();
   await commitSync(stateDir, { version: 1, records: finalRecords, dirtyKeys, evidence: evidenceRecords, accounting,
