@@ -455,6 +455,9 @@ describe("sessions RPC handlers", () => {
       } as unknown as ListSessionsRequest;
       const response = await handleSessionsRpc(request, db);
       expect(response.status).toBe(400);
+      // The message must name the real problem; "userId is required" sent
+      // callers chasing an auth bug for a malformed date.
+      expect(((await response.json()) as { error: string }).error).toContain("valid dates");
     });
 
     it("getStats rejects a non-string date with 400", async () => {

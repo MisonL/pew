@@ -126,9 +126,11 @@ async function handleListSessions(
 ): Promise<Response> {
   const fromDate = optionalWindow(req.fromDate);
   const toDate = optionalWindow(req.toDate);
-  if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source) ||
-      fromDate === null || toDate === null) {
+  if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
+  }
+  if (fromDate === null || toDate === null) {
+    return Response.json({ error: "fromDate and toDate must be valid dates" }, { status: 400 });
   }
 
   // clampedLimit truncates and lower-clamps: SQLite reads a negative LIMIT as
@@ -176,8 +178,11 @@ async function handleGetSessionStats(
 ): Promise<Response> {
   const fromDate = optionalWindow(req.fromDate);
   const toDate = optionalWindow(req.toDate);
-  if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
+  }
+  if (fromDate === null || toDate === null) {
+    return Response.json({ error: "fromDate and toDate must be valid dates" }, { status: 400 });
   }
 
   const conditions = ["user_id = ?"];
@@ -212,9 +217,11 @@ async function handleCountSessions(
 ): Promise<Response> {
   const fromDate = optionalWindow(req.fromDate);
   const toDate = optionalWindow(req.toDate);
-  if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source) ||
-      fromDate === null || toDate === null) {
+  if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
+  }
+  if (fromDate === null || toDate === null) {
+    return Response.json({ error: "fromDate and toDate must be valid dates" }, { status: 400 });
   }
 
   const conditions = ["user_id = ?"];

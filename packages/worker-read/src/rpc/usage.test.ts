@@ -93,6 +93,25 @@ describe("usage RPC handlers", () => {
       expect(db.prepare).not.toHaveBeenCalled();
     });
 
+    it.each([
+      { source: 123 },
+      { source: {} },
+      { deviceId: 42 },
+      { deviceId: [] },
+    ])("rejects a non-string filter instead of binding it: $source$deviceId", async (extra) => {
+      // A number or object binds against a TEXT column and matches nothing —
+      // a silently empty result for a filter the caller believes it applied.
+      const res = await handleUsageRpc({
+        method: "usage.get",
+        userId: "u1",
+        fromDate: "2026-04-01T00:00:00.000Z",
+        toDate: "2026-04-02T00:00:00.000Z",
+        ...extra,
+      } as unknown as GetUsageRequest, db);
+      expect(res.status).toBe(400);
+      expect(db.prepare).not.toHaveBeenCalled();
+    });
+
     it("should support day granularity", async () => {
       db.all.mockResolvedValue({ results: [] });
 
@@ -258,6 +277,19 @@ describe("usage RPC handlers", () => {
       expect(await response.json()).toEqual({ result: { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0,
         reasoning_output_tokens: 0, total_tokens: 0, evidence_tokens: 0, approximate_tokens: 0 } });
     });
+
+    it.each([{ source: 123 }, { deviceId: {} }])(
+      "rejects a non-string filter through the totals handler too: $source$deviceId",
+      async (extra) => {
+        const response = await handleUsageRpc({
+          method: "usage.getTotals", userId: "u1",
+          fromDate: "2026-04-01T00:00:00.000Z", toDate: "2026-04-02T00:00:00.000Z",
+          ...extra,
+        } as unknown as GetUsageRequest, db);
+        expect(response.status).toBe(400);
+        expect(db.prepare).not.toHaveBeenCalled();
+      },
+    );
 
     it("narrows the aggregate by source and device", async () => {
       db.first.mockResolvedValue(null);

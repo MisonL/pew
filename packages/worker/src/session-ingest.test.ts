@@ -178,6 +178,32 @@ describe("Worker session ingest endpoint", () => {
       expect(batchArgs).toHaveLength(2);
     });
 
+    it("keeps the newest snapshot when duplicated keys arrive out of order", async () => {
+      // The CLI's dedup keeps the record with the greatest snapshot_at. A
+      // direct caller can send the newer record FIRST; keeping the last
+      // occurrence applied the older snapshot, which the guarded upsert then
+      // dropped as a no-op while the receipt still counted it.
+      const upsertStmt = { bind: vi.fn() };
+      upsertStmt.bind.mockReturnValue(upsertStmt);
+      (env.DB.prepare as ReturnType<typeof vi.fn>).mockImplementation(() => upsertStmt);
+
+      const res = await worker.fetch(
+        makeRequest("/ingest/sessions", {
+          userId: "u1",
+          records: [
+            { ...VALID_SESSION_RECORD, snapshot_at: "2026-03-08T12:00:00.000Z" },
+            { ...VALID_SESSION_RECORD, snapshot_at: "2026-03-08T11:00:00.000Z" },
+          ],
+        }),
+        env,
+      );
+
+      expect((await json(res)).ingested).toBe(1);
+      const bindArgs = upsertStmt.bind.mock.calls[0] as unknown[];
+      expect(bindArgs).toContain("2026-03-08T12:00:00.000Z");
+      expect(bindArgs).not.toContain("2026-03-08T11:00:00.000Z");
+    });
+
     it("should handle POST /ingest/sessions", async () => {
       const req = makeRequest("/ingest/sessions", {
         userId: "u1",

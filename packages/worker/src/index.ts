@@ -377,9 +377,17 @@ async function handleSessionIngest(body: unknown, env: Env): Promise<Response> {
     //
     // One row per key: `session_records` is keyed by (user_id, session_key),
     // so a duplicated key in one request can only produce one row. Keep the
-    // last occurrence — the rule the CLI's dedup and this receipt map use —
-    // and count that single row.
-    const recordByKey = new Map(records.map((r) => [r.session_key, r]));
+    // record with the greatest snapshot_at — the same rule the CLI's dedup
+    // uses. Keeping the last occurrence applied an OLDER snapshot when a
+    // direct caller sent the newer one first; the guarded upsert then made
+    // that a silent no-op while the receipt still counted it as applied.
+    const recordByKey = new Map<string, (typeof records)[number]>();
+    for (const r of records) {
+      const prior = recordByKey.get(r.session_key);
+      if (!prior || Date.parse(r.snapshot_at) >= Date.parse(prior.snapshot_at)) {
+        recordByKey.set(r.session_key, r);
+      }
+    }
     const unique = [...recordByKey.values()];
     const keys = unique.map((r) => r.session_key);
     const upserts = unique.map((r) =>
