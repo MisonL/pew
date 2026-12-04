@@ -31,6 +31,17 @@
     usage and sessions; the team-create response (invite code) and the
     invite-cookie response are `private, no-store`, with regression tests
     locking the two credential responses.
+  - The L1 gate self-test no longer rewrites the invoking repository's git
+    identity. It used to set the probe identity with `git config user.*`
+    inside the probe worktree, which writes the SHARED `.git/config`, so
+    every local `test:l1-gate` run left every later commit authored as
+    `l1-gate-selftest` (409 commits until 2026-12-04; pushed history is not
+    rewritten). The probe identity now travels through
+    `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, reserved for a future hook that
+    commits — no current hook path does; cleanup fails the run if the
+    repository identity changed, a failed worktree setup removes its own
+    registration and temp directory, and a cleanup failure is reported
+    alongside a probe failure instead of replacing it.
 - Round 66 fixes:
   - A database that was unavailable while a lost-cursor full scan ran no
     longer gets its whole cumulative table SUMmed onto the carried queue rows
