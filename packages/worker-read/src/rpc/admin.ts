@@ -7,6 +7,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { normalizeWindowDate } from "./filters";
 import { clampedLimit, clampedOffset } from "./pagination";
+import { isValidUserId } from "./sessions";
 
 // ---------------------------------------------------------------------------
 // Response Types
@@ -204,7 +205,7 @@ async function handleGetAdminUser(
   req: GetAdminUserRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 

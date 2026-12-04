@@ -21,4 +21,18 @@ describe("membershipReflected", () => {
   it("treats a missing list as a failed refresh", () => {
     expect(membershipReflected(undefined, "org-1", "join")).toBe(false);
   });
+
+  it("does not claim failure when the list is not membership-scoped", () => {
+    // /api/organizations/mine answers every organization for admins
+    // (scope "all"), so an org still being listed after leaving — or listed
+    // before joining — says nothing about whether the refresh landed.
+    expect(
+      membershipReflected([{ id: "org-1" }], "org-1", "leave", "all"),
+    ).toBe(true);
+    expect(membershipReflected([], "org-1", "join", "all")).toBe(true);
+  });
+
+  it("keeps the membership verdict for the default scope", () => {
+    expect(membershipReflected([{ id: "org-1" }], "org-1", "leave")).toBe(false);
+  });
 });

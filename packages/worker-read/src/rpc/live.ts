@@ -6,6 +6,7 @@
 
 import type { D1Database } from "@cloudflare/workers-types";
 import { clampedLimit } from "./pagination";
+import { isValidUserId } from "./sessions";
 
 // ---------------------------------------------------------------------------
 // Response Types
@@ -202,7 +203,7 @@ async function handleGetUserLiveStats(
   req: GetUserLiveStatsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 

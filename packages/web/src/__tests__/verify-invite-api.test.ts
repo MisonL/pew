@@ -85,6 +85,8 @@ describe("POST /api/auth/verify-invite", () => {
     const res = await POST(makeRequest({ code: "A3K9X2M4" }));
     expect(res.status).toBe(200);
 
+    // The response sets a credential cookie; a shared cache must not store it.
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     const setCookie = res.headers.get("set-cookie");
     expect(setCookie).toBeDefined();
     expect(setCookie).toContain("pew-invite-code=A3K9X2M4");

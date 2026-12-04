@@ -3902,6 +3902,124 @@ describe("executeSync", () => {
     expect(second.some((m) => m.includes("Simulated read failure"))).toBe(false);
   });
 
+  it("keeps the Hermes wildcard when a replay kept a shared bucket by substitution", async () => {
+    // The replay reads the default database (5000) while the profile is not
+    // discoverable, so the substitution keeps the carried 5200 bucket. That
+    // kept bucket is not in carriedRecords (its key was scanned), and the
+    // wildcard clear must count it anyway: the replay restart has wiped the
+    // concrete profile key, so the wildcard is the only guard left when the
+    // profile returns and SUMs 200 onto the kept bucket.
+    const claudeRoot = join(dataDir, ".claude");
+    await mkdir(join(claudeRoot, "projects", "proj-db-subst"), { recursive: true });
+    await writeFile(join(claudeRoot, "projects", "proj-db-subst", "session.jsonl"),
+      `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const hermesRoot = join(dataDir, "hermes");
+    const profileDir = join(hermesRoot, "profiles", "p1");
+    await mkdir(profileDir, { recursive: true });
+    const profilePath = join(profileDir, "state.db");
+    await writeFile(profilePath, "dummy");
+    const defaultPath = join(hermesRoot, "state.db");
+    await writeFile(defaultPath, "dummy");
+
+    const defaultRows = [
+      { id: "ses-d", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const profileRows = [
+      { id: "ses-p1", model: "claude-sonnet-4", input_tokens: 200, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const healthy = (dbPath: string) => ({
+      querySessions: () => {
+        if (dbPath === profilePath) return profileRows;
+        if (dbPath === defaultPath) return defaultRows;
+        throw new Error("unexpected database");
+      },
+      close: () => {},
+    });
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: defaultPath,
+      hermesProfileDbPaths: [{ dbPath: profilePath, dbKey: "profiles/p1" }] };
+    const totalInput = async () => (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+
+    await executeSync({ ...opts, openHermesDb: healthy });
+    expect(await totalInput()).toBe(5600); // 400 + 5000 + 200
+
+    // Lose the file cursor so this run takes the clear-and-rescan restart
+    // while the profile is not discoverable; the shared bucket survives by
+    // substitution (fresh 5000 is not larger than carried 5200).
+    const cursorsPath = join(stateDir, "cursors.json");
+    const original = JSON.parse(await readFile(cursorsPath, "utf-8")) as { files: Record<string, unknown> };
+    const claudePath = Object.keys(original.files)[0]!;
+    await writeFile(cursorsPath, JSON.stringify({ ...original, files: {}, knownFilePaths: { [claudePath]: true } }));
+    await executeSync({ ...opts, hermesProfileDbPaths: [], openHermesDb: healthy });
+    expect(await totalInput()).toBe(5600);
+
+    const afterReplay = JSON.parse(await readFile(cursorsPath, "utf-8")) as {
+      knownDbSources?: Record<string, true>;
+    };
+    expect(afterReplay.knownDbSources?.["hermesSqlite:*"]).toBe(true);
+
+    // The profile returns: without the wildcard this SUMs 200 onto 5200.
+    const warnings: string[] = [];
+    await executeSync({ ...opts, openHermesDb: healthy, onProgress: (event) => {
+      if (event.phase === "warn" && event.message) warnings.push(event.message);
+    } });
+    expect(warnings.some((m) => m.includes("cursor entry lost — restarting as full scan"))).toBe(true);
+    expect(await totalInput()).toBe(5600);
+  });
+
+  it("keeps a carried bucket when a deferred OpenCode database is skipped", async () => {
+    // Cursor entry lost but the source known (the state knownDbSources
+    // exists for), then the DB fails once and is skipped by the six-hour
+    // deferral while the message file supplies a partial aggregate for the
+    // same bucket. Without the skip marking the source incomplete, the
+    // fresh 5000 replaced the carried 5200 although the warning claimed
+    // the carried records stay.
+    const dbDir = join(dataDir, "opencode");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "opencode.db");
+    await writeFile(dbPath, "dummy");
+    const msgDir = join(dataDir, "opencode", "message");
+    const ts = 1739600000000;
+    const rows = [
+      { id: "msg_db", session_id: "ses_001", time_created: ts, data: sqliteRowData({ role: "assistant", modelID: "claude-opus-4.6", input: 5200, output: 0, timeCreated: ts }) },
+    ];
+    const failing = (_dbPath: string) => ({
+      queryMessages: () => { throw new Error("Simulated read failure"); },
+      close: () => {},
+    });
+    const totalInput = async () => (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+
+    // Run 0: only the database, synced successfully.
+    await executeSync({ stateDir, openCodeDbPath: dbPath, openMessageDb: mockOpenMessageDb(rows),
+      openCodeMessageDir: join(dataDir, "no-message-dir") });
+    expect(await totalInput()).toBe(5200);
+
+    // Lose the DB cursor entry but keep the source known.
+    const cursorsPath = join(stateDir, "cursors.json");
+    const cursors = JSON.parse(await readFile(cursorsPath, "utf-8")) as Record<string, unknown>;
+    delete cursors.openCodeSqlite;
+    await writeFile(cursorsPath, JSON.stringify({ ...cursors, files: {} }));
+
+    // Run 1: the database read throws; the catch writes the deferral.
+    await executeSync({ stateDir, openCodeDbPath: dbPath, openMessageDb: failing,
+      openCodeMessageDir: join(dataDir, "no-message-dir") });
+    expect(await totalInput()).toBe(5200);
+
+    // Run 2: a readable message file appears for the same bucket; the
+    // database is skipped by the deferral.
+    await mkdir(join(msgDir, "ses_001"), { recursive: true });
+    await writeFile(join(msgDir, "ses_001", "msg_001.json"), opencodeMsg(ts, 5000, 0));
+    const warnings: string[] = [];
+    await executeSync({ stateDir, openCodeDbPath: dbPath, openMessageDb: failing, openCodeMessageDir: msgDir,
+      onProgress: (event) => {
+        if (event.phase === "warn" && event.message) warnings.push(event.message);
+      } });
+    expect(warnings.some((m) => m.includes("could not be re-read by a full scan"))).toBe(true);
+    expect(await totalInput()).toBe(5200); // not 5000
+  });
 
   it("should warn when Hermes DB exists but openHermesDb is not provided", async () => {
     const dbDir = join(dataDir, "hermes");

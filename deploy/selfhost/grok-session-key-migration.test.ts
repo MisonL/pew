@@ -141,3 +141,80 @@ describe("035-grok-session-key-prefix", () => {
     ).toContainEqual({ session_key: "grok:sid-1", snapshot_at: "2026-04-01" });
   });
 });
+
+const REFOLD = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../scripts/migrations/038-grok-session-key-refold.sql",
+);
+
+function runRefold(db: DatabaseSync): void {
+  db.exec(readFileSync(REFOLD, "utf8"));
+}
+
+describe("038-grok-session-key-refold", () => {
+  it("folds the pair 035 strands when an old client writes during the upgrade", () => {
+    // The exact end state of the 035 test above: the prefixed row is stale
+    // and the newer bare row can no longer be renamed (035 already ran).
+    const db = fixture();
+    db.exec("INSERT INTO session_records VALUES ('u1', 'grok:sid-1', 'grok', '2026-04-01')");
+    db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'grok', '2026-05-01')");
+
+    runRefold(db);
+
+    expect(
+      db.prepare("SELECT session_key, snapshot_at FROM session_records WHERE source = 'grok'").all(),
+    ).toEqual([{ session_key: "grok:sid-1", snapshot_at: "2026-05-01" }]);
+  });
+
+  it("drops a stale bare row that an old client wrote after the upgrade", () => {
+    const db = fixture();
+    db.exec("INSERT INTO session_records VALUES ('u1', 'grok:sid-1', 'grok', '2026-05-01')");
+    db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'grok', '2026-04-01')");
+
+    runRefold(db);
+
+    expect(
+      db.prepare("SELECT session_key, snapshot_at FROM session_records WHERE source = 'grok'").all(),
+    ).toEqual([{ session_key: "grok:sid-1", snapshot_at: "2026-05-01" }]);
+  });
+
+  it("renames a bare row left behind when the prefixed key was briefly occupied", () => {
+    // 035's statement 3 skipped the rename because another source sat on
+    // the prefixed key; once that row moved on, the bare row must fold.
+    const db = fixture();
+    db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'grok', '2026-03-01')");
+
+    runRefold(db);
+
+    expect(
+      db.prepare("SELECT session_key FROM session_records").all(),
+    ).toEqual([{ session_key: "grok:sid-1" }]);
+  });
+
+  it("keeps another source's row that occupies the prefixed key", () => {
+    const db = fixture();
+    db.exec("INSERT INTO session_records VALUES ('u1', 'sid-1', 'grok', '2026-03-01')");
+    db.exec("INSERT INTO session_records VALUES ('u1', 'grok:sid-1', 'claude-code', '2026-04-01')");
+
+    runRefold(db);
+
+    expect(
+      db.prepare("SELECT session_key, source FROM session_records ORDER BY session_key").all(),
+    ).toEqual([
+      { session_key: "grok:sid-1", source: "claude-code" },
+      { session_key: "sid-1", source: "grok" },
+    ]);
+  });
+
+  it("is idempotent and a no-op on a folded database", () => {
+    const db = fixture();
+    db.exec("INSERT INTO session_records VALUES ('u1', 'grok:sid-1', 'grok', '2026-04-01')");
+
+    runRefold(db);
+    runRefold(db);
+
+    expect(
+      db.prepare("SELECT session_key, snapshot_at FROM session_records").all(),
+    ).toEqual([{ session_key: "grok:sid-1", snapshot_at: "2026-04-01" }]);
+  });
+});

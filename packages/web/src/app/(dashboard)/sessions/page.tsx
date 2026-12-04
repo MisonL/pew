@@ -155,10 +155,12 @@ export default function SessionsPage() {
       {/* Loading state */}
       {(sessionData.loading || usageLoading || halfHourLoading) && <SessionsSkeleton />}
 
-      {/* Content — a failed session load is not "no sessions": the banner
-          above says what happened, and the zeroed overview/charts must not
-          render as if the account had no activity. */}
-      {!sessionData.loading && !sessionData.error && !usageLoading && !halfHourLoading && (
+      {/* Content — a failed load with no cached records is not "no sessions":
+          the banner above says what happened, and the zeroed overview/charts
+          must not render as if the account had no activity. A failed
+          background revalidation keeps the last good records, so it keeps
+          rendering them (the same rule as failedToLoad). */}
+      {!sessionData.loading && !(sessionData.error && sessionData.records.length === 0) && !usageLoading && !halfHourLoading && (
         <>
           {/* Overview stat cards */}
           <SessionOverview data={sessionData.overview} subtitle={subtitle} />

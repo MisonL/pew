@@ -256,6 +256,8 @@ describe("POST /api/teams", () => {
     const body = await res.json();
 
     expect(res.status).toBe(201);
+    // The response carries the team's invite code: no shared cache may keep it.
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     expect(body.name).toBe("My Cool Team!");
     expect(body.slug).toBe("my-cool-team"); // auto slugified
     expect(body.member_count).toBe(1);

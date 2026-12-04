@@ -5,6 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
+import { isValidUserId } from "./sessions";
 
 // ---------------------------------------------------------------------------
 // Response Types
@@ -36,6 +37,7 @@ interface OrgMemberRow {
   org_id: string;
   user_id: string;
   name: string | null;
+  nickname: string | null;
   image: string | null;
   slug: string | null;
   joined_at: string;
@@ -149,7 +151,7 @@ async function handleListUserOrganizations(
   req: ListUserOrganizationsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 
@@ -207,7 +209,7 @@ async function handleCheckOrgMembership(
   req: CheckOrgMembershipRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.orgId || !req.userId) {
+  if (!req.orgId || !isValidUserId(req.userId)) {
     return Response.json(
       { error: "orgId and userId are required" },
       { status: 400 }
@@ -235,7 +237,7 @@ async function handleListOrgMembers(
 
   const results = await db
     .prepare(
-      `SELECT om.id, om.org_id, u.id AS user_id, u.name, u.image, u.slug, om.joined_at
+      `SELECT om.id, om.org_id, u.id AS user_id, u.name, u.nickname, u.image, u.slug, om.joined_at
        FROM organization_members om
        JOIN users u ON u.id = om.user_id
        WHERE om.org_id = ?

@@ -12,7 +12,12 @@ export function membershipReflected(
   organizations: Array<{ id: string }> | undefined,
   orgId: string,
   action: "join" | "leave",
+  scope = "membership",
 ): boolean {
+  // /api/organizations/mine answers every organization for admins
+  // (scope "all"); membership cannot be inferred from that list, so a
+  // mismatch there is not evidence of a failed refresh.
+  if (scope !== "membership") return true;
   if (!organizations) return false;
   const present = organizations.some((org) => org.id === orgId);
   return action === "join" ? present : !present;

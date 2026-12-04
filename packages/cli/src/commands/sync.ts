@@ -1270,7 +1270,11 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       && deferEntry.fingerprint === await databaseFingerprint(driverPath)
       && Date.now() - deferEntry.at < REPLAY_DEFER_TTL_MS) {
       // Same bound as files: a database the previous rescan could not read
-      // is not retried on every run while it stays unchanged.
+      // is not retried on every run while it stays unchanged. The skip is a
+      // partial-coverage scan like any failed read, so the source's carried
+      // buckets must keep their values — without the mark the fresh
+      // aggregate of the readable databases would replace them.
+      incompleteDbSources.add(driver.source);
       onProgress?.({
         source: driver.source,
         phase: "warn",
@@ -1703,6 +1707,10 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // is readable again. Keep the carried bucket; the next complete scan
   // replaces it.
   let keptPreviousBuckets = 0;
+  // Sources with at least one bucket whose carried value survived this scan.
+  // The bucket is not in carriedRecords (its key was scanned), so the
+  // Hermes wildcard clear below must consult this set too.
+  const keptCarriedSources = new Set<string>();
   const effectiveRecords = initialCursorEmpty && incompleteDbSources.size > 0
     ? records.map((record) => {
         if (!incompleteDbSources.has(record.source)) return record;
@@ -1714,6 +1722,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         // shrink this keeps out.
         if (!carried || record.total_tokens > carried.total_tokens) return record;
         keptPreviousBuckets++;
+        keptCarriedSources.add(record.source);
         return carried;
       })
     : records;
@@ -1880,11 +1889,14 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // A crash between queue and cursor replacement cannot replay additive deltas.
   // The wildcard only bridges the gap between a loss fetch that could not see
   // every profile and the replay it forces. It may only be dropped when that
-  // replay rebuilt every Hermes bucket: a profile that was STILL missing here
-  // had its rows carried, and dropping the wildcard would let its return SUM
-  // its cumulative table on top of them.
+  // replay rebuilt every Hermes bucket: a profile still missing here had its
+  // rows carried (in carriedRecords, or kept in place by the substitution
+  // above — its key was scanned but its value came from the carry), and
+  // dropping the marker would let its return SUM its cumulative table on top
+  // of them.
   if (opts.replayRestart && cursors.knownDbSources?.["hermesSqlite:*"] &&
-    !carriedRecords.some((record) => record.source === "hermes")) {
+    !carriedRecords.some((record) => record.source === "hermes") &&
+    !keptCarriedSources.has("hermes")) {
     cursors.knownDbSources = Object.fromEntries(
       Object.entries(cursors.knownDbSources).filter(([key]) => key !== "hermesSqlite:*"),
     );

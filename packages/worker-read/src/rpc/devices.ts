@@ -5,6 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
+import { isValidUserId } from "./sessions";
 
 // ---------------------------------------------------------------------------
 // Response Types
@@ -70,7 +71,7 @@ async function handleListDevices(
   req: ListDevicesRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 
@@ -118,7 +119,7 @@ async function handleCheckDeviceExists(
   req: CheckDeviceExistsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.deviceId) {
+  if (!isValidUserId(req.userId) || !req.deviceId) {
     return Response.json(
       { error: "userId and deviceId are required" },
       { status: 400 }
@@ -145,7 +146,7 @@ async function handleCheckDuplicateAlias(
   req: CheckDuplicateAliasRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.alias || !req.excludeDeviceId) {
+  if (!isValidUserId(req.userId) || !req.alias || !req.excludeDeviceId) {
     return Response.json(
       { error: "userId, alias, and excludeDeviceId are required" },
       { status: 400 }
@@ -168,7 +169,7 @@ async function handleCheckDeviceHasRecords(
   req: CheckDeviceHasRecordsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.deviceId) {
+  if (!isValidUserId(req.userId) || !req.deviceId) {
     return Response.json(
       { error: "userId and deviceId are required" },
       { status: 400 }
@@ -191,7 +192,7 @@ async function handleGetDeviceAlias(
   req: GetDeviceAliasRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.deviceId) {
+  if (!isValidUserId(req.userId) || !req.deviceId) {
     return Response.json(
       { error: "userId and deviceId are required" },
       { status: 400 }

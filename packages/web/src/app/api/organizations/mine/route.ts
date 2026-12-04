@@ -35,7 +35,10 @@ export async function GET(request: Request) {
     }));
 
     return NextResponse.json(
-      { organizations },
+      // scope tells the client whether this list answers "which orgs am I
+      // in" (membership) or "which orgs exist" (all, for admins); Join/Leave
+      // reflection checks are only meaningful for the former.
+      { organizations, scope: isAdmin ? "all" : "membership" },
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (err) {
