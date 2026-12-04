@@ -259,6 +259,31 @@ describe("GET /api/organizations/[orgId]/members", () => {
     expect(json.members[0].user.email).toBeUndefined();
   });
 
+  it("does not return a legacy email-shaped name", async () => {
+    // Rows written before round 64 stored the email as the display name, and
+    // any logged-in user can read this list.
+    resolveUser.mockResolvedValueOnce(USER);
+    mockDbRead.getOrganizationById.mockResolvedValueOnce({ id: "org-1" });
+    mockDbRead.listOrgMembers.mockResolvedValueOnce([
+      {
+        id: "member-1",
+        org_id: "org-1",
+        user_id: "user-1",
+        joined_at: "2026-01-01T00:00:00Z",
+        name: "alice@example.com",
+        image: null,
+        slug: "alice",
+      },
+    ]);
+
+    const res = await LIST_MEMBERS(makeOrgRequest("GET", "org-1/members"), {
+      params: Promise.resolve({ orgId: "org-1" }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.members[0].user.name).toBeNull();
+  });
+
   it("should return 404 for non-existent org", async () => {
     resolveUser.mockResolvedValueOnce(USER);
     mockDbRead.getOrganizationById.mockResolvedValueOnce(null);
