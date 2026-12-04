@@ -13,6 +13,7 @@ import type {
   GetTeamSeasonRegistrationsRequest, ListAllTeamsRequest, ListUserTeamsRequest,
   TeamDetailRow, TeamMemberRow, TeamRow, TeamsRpcRequest,
 } from "./teams-types";
+import { isValidUserId } from "./sessions";
 export type * from "./teams-types";
 
 // ---------------------------------------------------------------------------
@@ -23,7 +24,7 @@ async function handleGetTeamMembership(
   req: GetTeamMembershipRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId || !req.userId) {
+  if (!req.teamId || !isValidUserId(req.userId)) {
     return Response.json(
       { error: "teamId and userId are required" },
       { status: 400 }
@@ -42,7 +43,7 @@ async function handleListUserTeams(
   req: ListUserTeamsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 
@@ -66,7 +67,7 @@ async function handleListAllTeams(
   req: ListAllTeamsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
   // Admin lists carry the requester's own role per team, like the member
@@ -259,7 +260,7 @@ async function handleCheckTeamMembershipExists(
   req: CheckTeamMembershipExistsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId || !req.userId) {
+  if (!req.teamId || !isValidUserId(req.userId)) {
     return Response.json(
       { error: "teamId and userId are required" },
       { status: 400 }
@@ -328,7 +329,7 @@ async function handleCheckUsersShareTeam(
   req: CheckUsersShareTeamRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId1 || !req.userId2) {
+  if (!isValidUserId(req.userId1) || !isValidUserId(req.userId2)) {
     return Response.json(
       { error: "userId1 and userId2 are required" },
       { status: 400 }

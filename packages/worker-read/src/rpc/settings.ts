@@ -5,6 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
+import { isValidUserId } from "./sessions";
 
 // ---------------------------------------------------------------------------
 // Response Types
@@ -82,7 +83,7 @@ async function handleGetUserSetting(
   req: GetUserSettingRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId || !req.key) {
+  if (!isValidUserId(req.userId) || !req.key) {
     return Response.json(
       { error: "userId and key are required" },
       { status: 400 }
@@ -101,7 +102,7 @@ async function handleGetAllUserSettings(
   req: GetAllUserSettingsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
 

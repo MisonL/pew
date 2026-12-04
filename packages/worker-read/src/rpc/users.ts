@@ -16,6 +16,7 @@ import type {
   SearchUsersRequest, SearchUsersResult, UserApiKeyAuth, UserAuth, UserProfile,
   UserSettings, UsersRpcRequest,
 } from "./users-types";
+import { isValidUserId } from "./sessions";
 export type * from "./users-types";
 
 
@@ -194,7 +195,7 @@ async function handleGetUserSettings(
   req: GetUserSettingsRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "Missing userId" }, { status: 400 });
   }
 
@@ -210,7 +211,7 @@ async function handleGetUserApiKey(
   req: GetUserApiKeyRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "Missing userId" }, { status: 400 });
   }
 
@@ -226,7 +227,7 @@ async function handleGetUserEmail(
   req: GetUserEmailRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "Missing userId" }, { status: 400 });
   }
 
@@ -267,7 +268,7 @@ async function handleGetUserSlugOnly(
   req: GetUserSlugOnlyRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "Missing userId" }, { status: 400 });
   }
 
@@ -283,7 +284,7 @@ async function handleGetUserNicknameSlug(
   req: GetUserNicknameSlugRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "Missing userId" }, { status: 400 });
   }
 
@@ -299,7 +300,7 @@ async function handleCheckSharedTeam(
   req: CheckSharedTeamRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.userId1 || !req.userId2) {
+  if (!isValidUserId(req.userId1) || !isValidUserId(req.userId2)) {
     return Response.json({ error: "Missing userId1 or userId2" }, { status: 400 });
   }
 
@@ -321,7 +322,7 @@ async function handleCheckSharedSeason(
   req: CheckSharedSeasonRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.userId1 || !req.userId2) {
+  if (!isValidUserId(req.userId1) || !isValidUserId(req.userId2)) {
     return Response.json({ error: "Missing userId1 or userId2" }, { status: 400 });
   }
 
@@ -357,7 +358,7 @@ async function handleGetUserFirstSeen(
   req: GetUserFirstSeenRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.userId) {
+  if (!isValidUserId(req.userId)) {
     return Response.json({ error: "Missing userId" }, { status: 400 });
   }
 
