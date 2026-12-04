@@ -124,19 +124,44 @@ function resetProbe(wt: string, baseline: { source: string; test: string }): voi
 function setupWorktree(): { wt: string; cleanup: () => void } {
 	const owned = mkdtempSync(join(tmpdir(), "pew-l1-selftest-"));
 	const wt = join(owned, "wt");
+	// The teardown below runs `git worktree remove --force`; assert the paths
+	// it can touch are the ones this script created, so a future refactor
+	// cannot aim it at another worktree.
+	if (!owned.startsWith(tmpdir()) || !wt.startsWith(`${owned}/`)) {
+		throw new Error(`probe worktree path ${wt} is not inside the probe temp directory ${owned}`);
+	}
 	// `git -C <worktree> config user.*` writes the SHARED .git/config: the
 	// probe identity used to leak into the invoking repository and every
 	// later commit of the maintainer's ran as l1-gate-selftest. No current
 	// hook path commits, so the GIT_AUTHOR_*/GIT_COMMITTER_* that runHook
-	// pins are reserved for a future hook that does; the cleanup below fails
+	// pins are reserved for a future hook that does; the teardown below fails
 	// the run if the repo's own identity changed anyway.
 	const configBefore = {
 		email: git(["-C", repoRoot, "config", "--get", "user.email"], repoRoot).stdout,
 		name: git(["-C", repoRoot, "config", "--get", "user.name"], repoRoot).stdout,
 	};
-	const discard = () => {
+	// Everything that must happen whether setup, probes or cleanup went wrong:
+	// remove the probe worktree and temp directory, then verify the shared
+	// identity was not touched. Problems are returned instead of thrown so a
+	// caller's original error is never replaced by its own teardown.
+	const settle = (): string[] => {
+		const problems: string[] = [];
 		git(["-C", repoRoot, "worktree", "remove", "--force", wt], repoRoot);
-		rmSync(owned, { recursive: true, force: true });
+		try {
+			rmSync(owned, { recursive: true, force: true });
+		} catch (e) {
+			problems.push(`removing the probe temp directory failed: ${String(e)}`);
+		}
+		const configAfter = {
+			email: git(["-C", repoRoot, "config", "--get", "user.email"], repoRoot).stdout,
+			name: git(["-C", repoRoot, "config", "--get", "user.name"], repoRoot).stdout,
+		};
+		if (configAfter.email !== configBefore.email || configAfter.name !== configBefore.name) {
+			problems.push(
+				`l1-gate-selftest changed the repository's git identity: user.email ${JSON.stringify(configBefore.email)} -> ${JSON.stringify(configAfter.email)}, user.name ${JSON.stringify(configBefore.name)} -> ${JSON.stringify(configAfter.name)}`,
+			);
+		}
+		return problems;
 	};
 	try {
 		const add = git(["-C", repoRoot, "worktree", "add", "--detach", wt, "HEAD"], repoRoot);
@@ -153,22 +178,24 @@ function setupWorktree(): { wt: string; cleanup: () => void } {
 		}
 	} catch (e) {
 		// A half-set-up probe must not leak its worktree registration or its
-		// temp directory into the invoking repository.
-		discard();
+		// temp directory into the invoking repository, and it must not touch
+		// the shared identity: settle checks both before the setup failure is
+		// rethrown.
+		const problems = settle();
+		if (problems.length > 0) {
+			throw new AggregateError(
+				[e, ...problems],
+				"l1-gate-selftest: setup failed and teardown reported problems",
+			);
+		}
 		throw e;
 	}
 	return {
 		wt,
 		cleanup: () => {
-			discard();
-			const configAfter = {
-				email: git(["-C", repoRoot, "config", "--get", "user.email"], repoRoot).stdout,
-				name: git(["-C", repoRoot, "config", "--get", "user.name"], repoRoot).stdout,
-			};
-			if (configAfter.email !== configBefore.email || configAfter.name !== configBefore.name) {
-				throw new Error(
-					`l1-gate-selftest changed the repository's git identity: user.email ${JSON.stringify(configBefore.email)} -> ${JSON.stringify(configAfter.email)}, user.name ${JSON.stringify(configBefore.name)} -> ${JSON.stringify(configAfter.name)}`,
-				);
+			const problems = settle();
+			if (problems.length > 0) {
+				throw new Error(problems.join("; "));
 			}
 		},
 	};

@@ -40,8 +40,10 @@
     `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, reserved for a future hook that
     commits — no current hook path does; cleanup fails the run if the
     repository identity changed, a failed worktree setup removes its own
-    registration and temp directory, and a cleanup failure is reported
-    alongside a probe failure instead of replacing it.
+    registration and temp directory and checks the identity too, and
+    teardown problems are reported alongside the original failure instead
+    of replacing it. The teardown asserts the paths it may remove are the
+    ones the self-test created.
 - Round 66 fixes:
   - A database that was unavailable while a lost-cursor full scan ran no
     longer gets its whole cumulative table SUMmed onto the carried queue rows
