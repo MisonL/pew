@@ -1020,10 +1020,15 @@ describe("GET /api/teams", () => {
 // ===========================================================================
 
 describe("organization lists", () => {
-  it.each(["/api/organizations", "/api/organizations/mine"])("returns an empty list from %s", async (path) => {
+  it.each([
+    // The mine list also states its scope: a non-admin gets "membership",
+    // which is what lets the settings page judge a refresh against it.
+    ["/api/organizations", { organizations: [] }],
+    ["/api/organizations/mine", { organizations: [], scope: "membership" }],
+  ])("returns an empty list from %s", async (path, expected) => {
     const res = await fetch(`${BASE_URL}${path}`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ organizations: [] });
+    expect(await res.json()).toEqual(expected);
   });
 });
 
