@@ -74,6 +74,10 @@ function runHook(
 		env: {
 			...process.env,
 			PATH: `${bunDir()}:${repoRoot}/node_modules/.bin:${process.env.PATH ?? ""}`,
+			GIT_AUTHOR_NAME: "l1-gate-selftest",
+			GIT_AUTHOR_EMAIL: "l1-selftest@pew.local",
+			GIT_COMMITTER_NAME: "l1-gate-selftest",
+			GIT_COMMITTER_EMAIL: "l1-selftest@pew.local",
 			...env,
 		},
 		encoding: "utf8",
@@ -117,12 +121,20 @@ function resetProbe(wt: string, baseline: { source: string; test: string }): voi
 function setupWorktree(): { wt: string; cleanup: () => void } {
 	const owned = mkdtempSync(join(tmpdir(), "pew-l1-selftest-"));
 	const wt = join(owned, "wt");
+	// `git -C <worktree> config user.*` writes the SHARED .git/config: the
+	// probe identity used to leak into the invoking repository and every
+	// later commit of the maintainer's ran as l1-gate-selftest. Commits the
+	// hook might make get the identity through GIT_AUTHOR_*/GIT_COMMITTER_*
+	// (runHook), and the cleanup below fails the run if the repo's own
+	// identity changed anyway.
+	const configBefore = {
+		email: git(["-C", repoRoot, "config", "--get", "user.email"], repoRoot).stdout,
+		name: git(["-C", repoRoot, "config", "--get", "user.name"], repoRoot).stdout,
+	};
 	const add = git(["-C", repoRoot, "worktree", "add", "--detach", wt, "HEAD"], repoRoot);
 	if (add.status !== 0) {
 		throw new Error(`worktree add failed: ${add.stderr}`);
 	}
-	git(["config", "user.email", "l1-selftest@pew.local"], wt);
-	git(["config", "user.name", "l1-gate-selftest"], wt);
 	const link = spawnSync(
 		"sh",
 		[join(repoRoot, "scripts/snapshot-node-modules.sh"), repoRoot, wt],
@@ -136,6 +148,15 @@ function setupWorktree(): { wt: string; cleanup: () => void } {
 		cleanup: () => {
 			git(["-C", repoRoot, "worktree", "remove", "--force", wt], repoRoot);
 			rmSync(owned, { recursive: true, force: true });
+			const configAfter = {
+				email: git(["-C", repoRoot, "config", "--get", "user.email"], repoRoot).stdout,
+				name: git(["-C", repoRoot, "config", "--get", "user.name"], repoRoot).stdout,
+			};
+			if (configAfter.email !== configBefore.email || configAfter.name !== configBefore.name) {
+				throw new Error(
+					`l1-gate-selftest changed the repository's git identity: user.email ${JSON.stringify(configBefore.email)} -> ${JSON.stringify(configAfter.email)}, user.name ${JSON.stringify(configBefore.name)} -> ${JSON.stringify(configAfter.name)}`,
+				);
+			}
 		},
 	};
 }
