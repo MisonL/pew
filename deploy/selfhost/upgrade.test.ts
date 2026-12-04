@@ -43,6 +43,8 @@ function fixture(opts: {
   composeUpFails?: boolean;
   /** Make `docker compose ps` exit non-zero (compose itself unavailable). */
   composePsFails?: boolean;
+  /** Make the health-probe `docker compose ps --format` call fail. */
+  healthPsFails?: boolean;
   /** Make the rollback-tag `docker inspect --format {{.Image}}` exit non-zero. */
   imageInspectFails?: boolean;
   /** Add an uncommitted `.env` after the seed commit (the dirty-tree scenario). */
@@ -99,6 +101,10 @@ case "$1 $2" in
     if [ "\${3:-}" = "-q" ]; then
       echo ${JSON.stringify(containerId)}
     else
+      if [ ${JSON.stringify(opts.healthPsFails ?? false)} = "true" ]; then
+        echo "Error response from daemon: connection refused" >&2
+        exit 1
+      fi
       polls=$(cat ${JSON.stringify(join(root, "ps-polls"))} 2>/dev/null || echo 0); polls=$((polls + 1)); echo "$polls" > ${JSON.stringify(join(root, "ps-polls"))}
       if [ ${JSON.stringify(opts.neverHealthy ?? false)} = "true" ] || [ "$polls" -lt ${JSON.stringify(opts.healthyAfter ?? 0)} ]; then
         echo "web starting"
@@ -390,6 +396,33 @@ describe("selfhost upgrade.sh", () => {
     const log = existsSync(f.argvLog) ? readFileSync(f.argvLog, "utf8") : "";
     expect(log).not.toContain("compose build");
     expect(existsSync(join(f.root, "backup.log"))).toBe(false);
+  });
+
+  it("refuses to build when git status itself fails", async () => {
+    // A broken index made `git status --porcelain` exit 128 with empty stdout.
+    // The old guard read only stdout, so it treated the failure as a clean
+    // tree and built an image whose revision label described HEAD, not the
+    // files actually in the worktree.
+    const f = fixture({});
+    const index = join(f.root, "repo", ".git", "index");
+    writeFileSync(index, "corrupt index");
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_NO_RESTART: "1" });
+    expect(code, out).not.toBe(0);
+    expect(out).toContain("git status");
+    const log = existsSync(f.argvLog) ? readFileSync(f.argvLog, "utf8") : "";
+    expect(log).not.toContain("compose build");
+  });
+
+  it("aborts immediately when the health probe itself fails", async () => {
+    // The old loop swallowed the failure, saw an empty status and waited out
+    // the whole timeout before reporting "last status: unknown" — misleading
+    // and slow for a compose call that will never succeed by retrying.
+    const f = fixture({ healthPsFails: true });
+    const started = Date.now();
+    const { code, out } = await f.run(["--skip-backup"], { PEW_UPGRADE_HEALTH_TIMEOUT_S: "60" });
+    expect(code, out).not.toBe(0);
+    expect(out).toContain("compose ps failed");
+    expect(Date.now() - started).toBeLessThan(30_000);
   });
 
   it("tags the currently running images for rollback before rebuilding", async () => {
