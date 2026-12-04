@@ -7,6 +7,7 @@ import { Building2, Users, Check, Loader2, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { failedToLoad } from "@/lib/fetch-state";
+import { membershipReflected } from "@/lib/membership-refresh";
 import { Button } from "@nocoo/basalt/components/button";
 import {
   Dialog,
@@ -145,9 +146,15 @@ export default function OrganizationsPage() {
         // org's: another org's in-flight override stays. A failed refresh
         // keeps the optimistic state — the write succeeded, so falling back
         // to the stale list would show "Join" for an organization the user
-        // just joined — and says so instead of failing silently.
+        // just joined — and says so instead of failing silently. SWR's
+        // revalidate-only mutate resolves on a failed refetch, so the catch
+        // cannot detect it; the refreshed data is the signal.
         try {
-          await Promise.all([mutateAll(), mutateMine()]);
+          const [, mine] = await Promise.all([mutateAll(), mutateMine()]);
+          if (!membershipReflected(mine?.organizations, orgId, action)) {
+            setActionError("The change was saved, but refreshing the list failed — reload to see the current state");
+            return;
+          }
           setOverrides((prev) => {
             if (!prev.has(orgId)) return prev;
             const next = new Map(prev);
