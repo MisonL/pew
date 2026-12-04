@@ -3,6 +3,34 @@
 ## Unreleased
 
 ### Fixed
+- Round 68 fixes:
+  - Sync's partial-coverage carry protection closes two holes: a replay that
+    kept a carried Hermes bucket by substitution (fresh smaller than carried)
+    no longer drops the wildcard — its key was scanned, so the old clear
+    condition missed it, and the returning profile SUMmed its cumulative
+    table onto the kept bucket (5600 → 5800 and climbing). A database
+    skipped by the six-hour deferral now marks its source incomplete, so the
+    readable databases' fresh aggregate cannot replace the carried bucket
+    while the warning says it stays.
+  - Migration 036 emits the app's canonical form (`...:..:..sssZ`, what
+    `Date#toISOString` writes) instead of a milliseconds-less shape that
+    sorts inconsistently within the same second; new migration 037
+    normalizes rows the first released 036 already rewrote. New migration
+    038 re-runs 035's self-checking fold once, because a mixed-version
+    client could write a bare grok row after 035's statements read the pair
+    and strand both spellings.
+  - Join/Leave no longer reports "refreshing the list failed" for an admin:
+    `/api/organizations/mine` now says whether the list is membership-scoped
+    (`scope: "membership" | "all"`) and the reflection check only applies to
+    the former. The organization members list prefers the user's nickname
+    again (hardcoding it to null turned named users into "Anonymous").
+  - `/sessions` keeps rendering its last good records when a background
+    revalidation fails; only a failed load with no cached records hides the
+    content behind the error banner.
+  - worker-read validates `userId` as a string in every RPC domain, not only
+    usage and sessions; the team-create response (invite code) and the
+    invite-cookie response are `private, no-store`, with regression tests
+    locking the two credential responses.
 - Round 66 fixes:
   - A database that was unavailable while a lost-cursor full scan ran no
     longer gets its whole cumulative table SUMmed onto the carried queue rows
