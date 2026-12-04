@@ -74,9 +74,10 @@ export default defineConfig({
         // CLI command entry points — these orchestrate system calls (child_process,
         // file system operations, network requests) that are difficult to fully
         // branch-cover in unit tests. Core logic is extracted into testable modules.
-        // sync/status/reset are covered end to end by the CLI E2E CI job; init,
-        // update and notify have focused unit tests (init-command.test.ts,
-        // update.test.ts, notify-command*.test.ts) instead.
+        // Only init/update/notify are excluded here; they are covered by focused
+        // unit tests (init-command.test.ts, update.test.ts, notify-command*.test.ts).
+        // The sync/status/reset entry points stay in the coverage set and are also
+        // exercised end to end by the CLI E2E CI job.
         // ---------------------------------------------------------------------------
         "**/cli/src/commands/init.ts",
         "**/cli/src/commands/update.ts",

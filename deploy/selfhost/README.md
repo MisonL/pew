@@ -446,6 +446,9 @@ pew.example.com {
 EOF
 # 注意：这一行**不要**取消注释 `tls internal`（那是内网无公网 DNS 时的自签方案，
 # 公网域名要用自动签发的受信任证书——自签证书会让 CLI 的 HTTPS 请求直接失败）
+# 注意：Caddyfile 是受版本控制的文件；按本节改完后请把这次修改提交到你的部署分支，
+# 否则 upgrade.sh 的干净工作树守卫会拒绝升级。该文件不参与镜像构建，确需保留本地
+# 未提交改动时可用 PEW_UPGRADE_ALLOW_DIRTY=1 升级。
 
 # 3) .env 按公网拓扑调整
 #    NEXTAUTH_URL=https://pew.example.com     ← 逐字符等于对外 URL，不带尾斜杠
