@@ -196,10 +196,17 @@ const lockHashShort = lockHash ? lockHash.slice(0, 12) : "unknown";
     if (lockHash !== null && cache.osvLockHash === lockHash && !cacheHit) {
       console.log("🔍 osv-scanner: cached result is older than 24h, rescanning...");
     }
+    // The tracked config carries every deliberate ignore (each with an
+    // expiry). CI scans with it; scanning without it here made the local gate
+    // fail on advisories CI accepts, blocking pushes for no reason.
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const osvConfig = resolve(repoRoot, "osv-scanner.toml");
     const job: ScanJob = {
       label: "osv-scanner",
       cmd: "osv-scanner",
-      args: ["--lockfile=bun.lock"],
+      args: existsSync(osvConfig)
+        ? ["--lockfile=bun.lock", `--config=${osvConfig}`]
+        : ["--lockfile=bun.lock"],
       successMsg: "✅ osv-scanner: clean",
       failMsg: "❌ osv-scanner found vulnerabilities.",
     };
