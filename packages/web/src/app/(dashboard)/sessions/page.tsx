@@ -155,8 +155,10 @@ export default function SessionsPage() {
       {/* Loading state */}
       {(sessionData.loading || usageLoading || halfHourLoading) && <SessionsSkeleton />}
 
-      {/* Content */}
-      {!sessionData.loading && !usageLoading && !halfHourLoading && (
+      {/* Content — a failed session load is not "no sessions": the banner
+          above says what happened, and the zeroed overview/charts must not
+          render as if the account had no activity. */}
+      {!sessionData.loading && !sessionData.error && !usageLoading && !halfHourLoading && (
         <>
           {/* Overview stat cards */}
           <SessionOverview data={sessionData.overview} subtitle={subtitle} />
