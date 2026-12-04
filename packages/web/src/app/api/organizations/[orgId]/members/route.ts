@@ -10,6 +10,7 @@ import { unauthorizedResponse } from "@/lib/api-responses";
 import { getDbRead } from "@/lib/db";
 import { privateJson } from "@/lib/private-json";
 import { isMissingTableMessage } from "@/lib/missing-table";
+import { publicDisplayName } from "@/lib/public-name";
 
 export async function GET(
   request: Request,
@@ -41,7 +42,10 @@ export async function GET(
       joinedAt: r.joined_at,
       user: {
         id: r.user_id,
-        name: r.name,
+        // Rows written before round 64 carry the email as the display name;
+        // this route is readable by any logged-in user, so the address must
+        // not leak here either.
+        name: publicDisplayName(null, r.name),
         image: r.image,
         slug: r.slug,
       },

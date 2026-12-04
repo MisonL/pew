@@ -421,6 +421,34 @@ describe("trailing-edge cooldown sync", () => {
     }, { timeout: 2_000 });
   });
 
+  it("retries once after a state-lock-busy skip", async () => {
+    // The signal is re-appended on busy, but without a trailing retry the
+    // pending usage waited for the next hook or a manual sync.
+    let callCount = 0;
+    const coordinatedSyncFn = vi.fn(
+      async (): Promise<CoordinatorRunResult> => {
+        callCount++;
+        if (callCount === 1) {
+          return makeResult({ skippedSync: true, skippedReason: "state-lock-busy" });
+        }
+        return makeResult({ cycles: [{}] });
+      },
+    );
+
+    const result = await executeNotify({
+      source: "claude-code",
+      stateDir: tempDir,
+      executeSyncFn: vi.fn(async () => ({})),
+      coordinatedSyncFn,
+      busyRetryDelayMs: 10,
+    });
+
+    expect(result.skippedReason).toBe("state-lock-busy");
+    await vi.waitFor(() => {
+      expect(coordinatedSyncFn).toHaveBeenCalledTimes(2);
+    }, { timeout: 2_000 });
+  });
+
   it("does not schedule trailing sync when cooldown does not fire", async () => {
     const coordinatedSyncFn = vi.fn(
       async (): Promise<CoordinatorRunResult> =>

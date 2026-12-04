@@ -8,6 +8,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { displayCounters, type AccountedCounts } from "@pew/core";
 import { ACCOUNTED_USAGE_SQL } from "./accounting";
 import { isValidOptionalFilter, normalizeWindowDate } from "./filters";
+import { isValidUserId } from "./sessions";
 import { mergeUsageRows } from "./usage-aggregation";
 
 /**
@@ -177,7 +178,7 @@ async function handleGetUsage(
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
   const toDate = normalizeWindowDate(req.toDate);
-  if (!req.userId || fromDate === null || toDate === null ||
+  if (!isValidUserId(req.userId) || fromDate === null || toDate === null ||
       !isValidOptionalFilter(req.source) ||
       !isValidOptionalFilter(req.deviceId)) {
     return Response.json(
@@ -292,7 +293,7 @@ async function handleGetUsageTotals(
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
   const toDate = normalizeWindowDate(req.toDate);
-  if (!req.userId || fromDate === null || toDate === null ||
+  if (!isValidUserId(req.userId) || fromDate === null || toDate === null ||
       !isValidOptionalFilter(req.source) ||
       !isValidOptionalFilter(req.deviceId)) {
     return Response.json(
@@ -347,7 +348,7 @@ async function handleGetDeviceSummary(
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
   const toDate = normalizeWindowDate(req.toDate);
-  if (!req.userId || fromDate === null || toDate === null) {
+  if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
       { status: 400 }
@@ -395,7 +396,7 @@ async function handleGetDeviceCostDetails(
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
   const toDate = normalizeWindowDate(req.toDate);
-  if (!req.userId || fromDate === null || toDate === null) {
+  if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
       { status: 400 }
@@ -431,7 +432,7 @@ async function handleGetDeviceTimeline(
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
   const toDate = normalizeWindowDate(req.toDate);
-  if (!req.userId || fromDate === null || toDate === null) {
+  if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
       { status: 400 }

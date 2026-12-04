@@ -87,6 +87,10 @@ function TeamCard({
     ? team.role === "owner"
     : currentUserId !== null && currentUserId === team.created_by;
   const roleResolved = team.role !== undefined || currentUserId !== null;
+  // The admin list includes teams the viewer does not belong to (`role:
+  // null`). Leave and the detail page both answer 403 for them, so the card
+  // must not offer either.
+  const isMember = team.role !== undefined ? team.role !== null : true;
   const hasOtherMembers = team.member_count > 1;
 
   const { confirm, dialogProps } = useConfirm();
@@ -134,13 +138,19 @@ function TeamCard({
       <div className="flex items-center gap-3">
         <TeamLogo team={team} />
         <div className="flex-1 min-w-0">
-          {/* Team name — link to detail page */}
-          <Link
-            href={`/teams/${team.id}`}
-            className="text-sm font-medium text-foreground truncate block hover:text-primary transition-colors"
-          >
-            {team.name}
-          </Link>
+          {/* Team name — link to detail page (members only) */}
+          {isMember ? (
+            <Link
+              href={`/teams/${team.id}`}
+              className="text-sm font-medium text-foreground truncate block hover:text-primary transition-colors"
+            >
+              {team.name}
+            </Link>
+          ) : (
+            <span className="text-sm font-medium text-foreground truncate block">
+              {team.name}
+            </span>
+          )}
           {/* Member count */}
           <p className="text-xs text-muted-foreground">
             {team.member_count} member{team.member_count !== 1 ? "s" : ""}
@@ -161,7 +171,7 @@ function TeamCard({
             </Button>
           )}
           {/* Leave/delete button — hidden for owner when other members exist */}
-          {!(isOwner && hasOtherMembers) && (
+          {isMember && !(isOwner && hasOtherMembers) && (
             <Button
               type="button"
               variant="ghost"
@@ -185,14 +195,16 @@ function TeamCard({
             </Button>
           )}
           {/* Navigate to detail */}
-          <Link
-            href={`/teams/${team.id}`}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-            title="View team"
-          >
-            <span>Details</span>
-            <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-          </Link>
+          {isMember && (
+            <Link
+              href={`/teams/${team.id}`}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+              title="View team"
+            >
+              <span>Details</span>
+              <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.5} />
+            </Link>
+          )}
         </div>
       </div>
 

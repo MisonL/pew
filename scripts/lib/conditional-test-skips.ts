@@ -54,7 +54,7 @@ interface OxcNode {
 function collectLocalRoots(node: OxcNode | null | undefined, roots: Set<string>, namespaces: Set<string>): void {
   if (!node || typeof node !== "object") return;
   if (node.type === "ImportDeclaration" && Array.isArray(node.specifiers)) {
-    const fromVitest = node.source?.value === "vitest";
+    const fromVitest = node.source?.value === "vitest" || node.source?.value === "bun:test";
     for (const spec of node.specifiers) {
       if (spec?.type === "ImportNamespaceSpecifier") {
         const local = spec.local?.name;

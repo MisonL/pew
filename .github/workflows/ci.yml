@@ -63,11 +63,10 @@ jobs:
         "P1": {"status": "na", "reason": "monorepo 根为 private；CLI 发布走授权流程与 npm publish --dry-run，无 ci:package 脚本"},
         "Z1": {"status": "impl"}}
 
-  # vitest.config.ts excludes the sync/status/reset command entry points on
-  # the grounds that CLI E2E covers them; this job is that lane. Without it
-  # the lane ran nowhere and the exclusion claimed coverage no gate provided.
-  # init/update/notify stay excluded but are exercised by focused unit tests
-  # (init-command.test.ts, update.test.ts, notify-command*.test.ts).
+  # vitest.config.ts excludes init/update/notify (process-level side effects;
+  # focused unit tests exist — init-command.test.ts, update.test.ts,
+  # notify-command*.test.ts). This job exercises the sync/status/reset,
+  # session-sync and upload command flows end to end.
   cli-e2e:
     name: "CLI E2E"
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository

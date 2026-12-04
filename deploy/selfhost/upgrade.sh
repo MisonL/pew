@@ -100,11 +100,21 @@ VERSION=$(node -p "require('$REPO_ROOT/package.json').version" 2>/dev/null) \
 # something else — the exact "running image does not match its label"
 # confusion this script exists to prevent. Refuse by default; an operator who
 # knows what they are doing can opt out.
-if [ "${PEW_UPGRADE_ALLOW_DIRTY:-0}" != "1" ] \
-  && [ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]; then
-  echo "upgrade.sh: the repository has uncommitted changes; the PEW_REVISION label would not describe what is built." >&2
-  echo "  Commit or stash them first, or set PEW_UPGRADE_ALLOW_DIRTY=1 if this is intentional." >&2
-  exit 1
+if [ "${PEW_UPGRADE_ALLOW_DIRTY:-0}" != "1" ]; then
+  # An empty stdout is only "clean" when git status SUCCEEDED. A corrupt
+  # index or unreadable worktree exits non-zero with empty stdout; treating
+  # that as clean built an image whose revision label described HEAD while
+  # the worktree held something else.
+  if ! status=$(git -C "$REPO_ROOT" status --porcelain 2>&1); then
+    echo "upgrade.sh: git status failed; cannot verify the worktree is clean:" >&2
+    echo "$status" >&2
+    exit 1
+  fi
+  if [ -n "$status" ]; then
+    echo "upgrade.sh: the repository has uncommitted changes; the PEW_REVISION label would not describe what is built." >&2
+    echo "  Commit or stash them first, or set PEW_UPGRADE_ALLOW_DIRTY=1 if this is intentional." >&2
+    exit 1
+  fi
 fi
 
 # Validate every override before the first side effect (backup, build, up -d).
@@ -348,7 +358,12 @@ fi
 echo "==> waiting for the web container to become healthy"
 deadline=$(( $(date +%s) + HEALTH_TIMEOUT_S ))
 while :; do
-  status=$(docker compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | grep '^web ' | awk '{print $2}')
+  if ! ps_out=$(docker compose ps --format '{{.Service}} {{.Health}}'); then
+    echo "upgrade.sh: docker compose ps failed while waiting for the web container; cannot verify health" >&2
+    echo "$ps_out" >&2
+    exit 1
+  fi
+  status=$(printf '%s\n' "$ps_out" | grep '^web ' | awk '{print $2}')
   [ "$status" = "healthy" ] && break
   if [ "$(date +%s)" -ge "$deadline" ]; then
     echo "upgrade.sh: web did not become healthy within ${HEALTH_TIMEOUT_S}s (last status: ${status:-unknown})" >&2

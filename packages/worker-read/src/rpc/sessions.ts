@@ -9,7 +9,7 @@ import { isValidOptionalFilter, normalizeWindowDate } from "./filters";
 import { clampedLimit, clampedOffset } from "./pagination";
 
 /** A userId is bound straight into SQL: it must be a string, not just truthy. */
-function isValidUserId(value: unknown): value is string {
+export function isValidUserId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 

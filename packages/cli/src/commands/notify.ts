@@ -44,7 +44,12 @@ export interface NotifyOptions extends SyncOptions {
   onCleanupDone?: () => void;
   coordinatedSyncFn?: typeof coordinatedSync;
   executeSyncFn?: (triggers: SyncTrigger[]) => Promise<SyncCycleResult>;
+  /** DI: how long to wait before retrying after a state-lock-busy skip. */
+  busyRetryDelayMs?: number;
 }
+
+/** One retry after the lock holder is expected to have finished. */
+const BUSY_TRAILING_DELAY_MS = 60_000;
 
 export async function executeNotify(
   opts: NotifyOptions,
@@ -180,6 +185,16 @@ export async function executeNotify(
       trigger,
       coordinatorOptions,
       result.cooldownRemainingMs,
+      coordinatedSyncFn,
+    );
+  } else if (result.skippedReason === "state-lock-busy") {
+    // The signal was re-appended, but no future hook is guaranteed — without
+    // this retry the pending usage waited for a manual sync. A manual sync
+    // holding the lock is typically done long before the delay elapses.
+    scheduleTrailingSync(
+      trigger,
+      coordinatorOptions,
+      opts.busyRetryDelayMs ?? BUSY_TRAILING_DELAY_MS,
       coordinatedSyncFn,
     );
   }

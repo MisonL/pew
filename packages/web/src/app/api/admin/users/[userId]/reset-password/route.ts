@@ -13,6 +13,7 @@ import { NextResponse } from "next/server";
 import { resolveAdmin } from "@/lib/admin";
 import { createPasswordReset, RESET_TOKEN_TTL_MINUTES } from "@/lib/credentials";
 import { getDbRead } from "@/lib/db";
+import { privateJson } from "@/lib/private-json";
 
 export async function POST(
   request: Request,
@@ -41,7 +42,7 @@ export async function POST(
     }
 
     const token = await createPasswordReset(userId);
-    return NextResponse.json({ token, expiresInMinutes: RESET_TOKEN_TTL_MINUTES });
+    return privateJson({ token, expiresInMinutes: RESET_TOKEN_TTL_MINUTES });
   } catch (err) {
     console.error("Failed to create password reset:", err);
     return NextResponse.json({ error: "Failed to create reset token" }, { status: 500 });

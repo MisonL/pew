@@ -55,6 +55,15 @@ export function buildSeasonPatch(
 ): Record<string, string | boolean> {
   const payload: Record<string, string | boolean> = {};
   if (touched.has("name") && values.name.trim() !== season.name) payload.name = values.name.trim();
+  // A cleared datetime-local input reaches the converter as "", and
+  // new Date("").toISOString() throws a bare RangeError. Name the field
+  // instead of surfacing "Invalid time value".
+  if (isUpcoming && touched.has("start_date") && values.startDate.trim() === "") {
+    throw new Error("Start date is required");
+  }
+  if (isUpcoming && touched.has("end_date") && values.endDate.trim() === "") {
+    throw new Error("End date is required");
+  }
   if (isUpcoming && touched.has("start_date") && localDatetimeValueToUtc(values.startDate) !== season.start_date) {
     payload.start_date = localDatetimeValueToUtc(values.startDate);
   }

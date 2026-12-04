@@ -3314,7 +3314,11 @@ describe("executeSync", () => {
       .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
       .reduce((sum, r) => sum + r.input_tokens, 0);
     expect(totalInput).toBe(5000); // not 10000
-    expect(next.sources.hermes).toBe(1);
+    // The failed scan wrote a deferral for the unchanged database, so the
+    // recovery run is skipped for the window rather than re-read; the carried
+    // rows are exactly the replacement this replay owed, and once the window
+    // expires the retry replaces rather than sums.
+    expect(next.sources.hermes).toBe(0);
   });
 
   it("defers a failing DB source after a replay instead of rescanning every run", async () => {
@@ -3693,13 +3697,209 @@ describe("executeSync", () => {
     expect(await totalInput()).toBe(5600);
     expect(warnings.some((m) => m.includes("keep their previous totals"))).toBe(true);
 
-    // Once every database is readable again the replay lands the same total.
+    // Once every database is readable again the deferral expires and the
+    // full scan replaces the bucket with the same total.
     const recovery: string[] = [];
+    const cursorsPath = join(stateDir, "cursors.json");
+    const deferred = JSON.parse(await readFile(cursorsPath, "utf-8")) as {
+      replayDeferred?: Record<string, { fingerprint: string; at: number }>;
+    };
+    if (deferred.replayDeferred) {
+      for (const key of Object.keys(deferred.replayDeferred)) deferred.replayDeferred[key]!.at = 0;
+      await writeFile(cursorsPath, JSON.stringify(deferred));
+    }
     await executeSync({ ...opts, openHermesDb: healthy, onProgress: (event) => {
       if (event.phase === "warn" && event.message) recovery.push(event.message);
     } });
-    expect(recovery.some((m) => m.includes("cursor entry lost — restarting as full scan"))).toBe(true);
     expect(await totalInput()).toBe(5600);
+  });
+
+  it("keeps the Hermes wildcard when the replay still carried Hermes rows", async () => {
+    // A file cursor loss starts a clear-and-rescan while the only Hermes
+    // database is a profile missing from discovery. The replay carries the
+    // profile's rows; clearing the wildcard there let the profile's return
+    // SUM its cumulative table on top of them (5400 -> 10400).
+    const claudeRoot = join(dataDir, ".claude");
+    await mkdir(join(claudeRoot, "projects", "proj-db-replay"), { recursive: true });
+    await writeFile(join(claudeRoot, "projects", "proj-db-replay", "session.jsonl"),
+      `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const hermesRoot = join(dataDir, "hermes");
+    const profileDir = join(hermesRoot, "profiles", "p1");
+    await mkdir(profileDir, { recursive: true });
+    const profilePath = join(profileDir, "state.db");
+    await writeFile(profilePath, "dummy");
+    const defaultPath = join(hermesRoot, "state.db");
+
+    const profileRows = [
+      { id: "ses-p1", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const openHermes = (dbPath: string) => ({
+      querySessions: () => {
+        if (dbPath !== profilePath) throw new Error("unexpected database");
+        return profileRows;
+      },
+      close: () => {},
+    });
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: defaultPath,
+      hermesProfileDbPaths: [{ dbPath: profilePath, dbKey: "profiles/p1" }] };
+    const totalInput = async () => (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+
+    await executeSync({ ...opts, openHermesDb: openHermes });
+    expect(await totalInput()).toBe(5400);
+
+    // Lose the file cursor (keep knownFilePaths) so this run takes the
+    // clear-and-rescan restart, while the profile is not discoverable.
+    const cursorsPath = join(stateDir, "cursors.json");
+    const original = JSON.parse(await readFile(cursorsPath, "utf-8")) as { files: Record<string, unknown> };
+    const claudePath = Object.keys(original.files)[0]!;
+    await writeFile(cursorsPath, JSON.stringify({ ...original, files: {}, knownFilePaths: { [claudePath]: true } }));
+    await executeSync({ ...opts, hermesProfileDbPaths: [], openHermesDb: openHermes });
+    expect(await totalInput()).toBe(5400);
+    const afterReplay = JSON.parse(await readFile(cursorsPath, "utf-8")) as {
+      knownDbSources?: Record<string, true>;
+    };
+    expect(afterReplay.knownDbSources?.["hermesSqlite:*"]).toBe(true);
+
+    // The profile returns: without the wildcard this SUMs 5000 onto 5400.
+    const warnings: string[] = [];
+    await executeSync({ ...opts, openHermesDb: openHermes, onProgress: (event) => {
+      if (event.phase === "warn" && event.message) warnings.push(event.message);
+    } });
+    expect(warnings.some((m) => m.includes("cursor entry lost — restarting as full scan"))).toBe(true);
+    expect(await totalInput()).toBe(5400);
+  });
+
+  it("keeps a shared bucket when a profile is not discovered during the loss scan", async () => {
+    // The profile contributes 200 to the same bucket the readable default DB
+    // fills with 5000. Path discovery omits the missing profile entirely, so
+    // the pre-check never marks the source incomplete; the replayed default
+    // then replaced the 5200 bucket with 5000 and could upload the shrink.
+    const claudeRoot = join(dataDir, ".claude");
+    await mkdir(join(claudeRoot, "projects", "proj-db-shared"), { recursive: true });
+    await writeFile(join(claudeRoot, "projects", "proj-db-shared", "session.jsonl"),
+      `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const hermesRoot = join(dataDir, "hermes");
+    const profileDir = join(hermesRoot, "profiles", "p1");
+    await mkdir(profileDir, { recursive: true });
+    const profilePath = join(profileDir, "state.db");
+    await writeFile(profilePath, "dummy");
+    const defaultPath = join(hermesRoot, "state.db");
+    await writeFile(defaultPath, "dummy");
+
+    const defaultRows = [
+      { id: "ses-d", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const profileRows = [
+      { id: "ses-p1", model: "claude-sonnet-4", input_tokens: 200, output_tokens: 20, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const healthy = (dbPath: string) => ({
+      querySessions: () => {
+        if (dbPath === profilePath) return profileRows;
+        if (dbPath === defaultPath) return defaultRows;
+        throw new Error("unexpected database");
+      },
+      close: () => {},
+    });
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: defaultPath,
+      hermesProfileDbPaths: [{ dbPath: profilePath, dbKey: "profiles/p1" }] };
+    const totalInput = async () => (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+
+    await executeSync({ ...opts, openHermesDb: healthy });
+    expect(await totalInput()).toBe(5600);
+
+    await rm(join(stateDir, "cursors.json"), { force: true });
+    const warnings: string[] = [];
+    await executeSync({ ...opts, hermesProfileDbPaths: [], openHermesDb: healthy, onProgress: (event) => {
+      if (event.phase === "warn" && event.message) warnings.push(event.message);
+    } });
+    expect(await totalInput()).toBe(5600); // not 5400
+    expect(warnings.some((m) => m.includes("keep their previous totals"))).toBe(true);
+  });
+
+  it("adopts a larger partial aggregate instead of freezing the bucket", async () => {
+    // A partial scan can only under-see the source, but the databases it did
+    // read can have grown. Keeping the carried value unconditionally dropped
+    // that growth AND advanced the cursor past it.
+    const claudeRoot = join(dataDir, ".claude");
+    await mkdir(join(claudeRoot, "projects", "proj-db-growth"), { recursive: true });
+    await writeFile(join(claudeRoot, "projects", "proj-db-growth", "session.jsonl"),
+      `${claudeLine("2026-03-07T10:15:00.000Z", 400, 40)}\n`);
+    const hermesRoot = join(dataDir, "hermes");
+    const profileDir = join(hermesRoot, "profiles", "p1");
+    await mkdir(profileDir, { recursive: true });
+    const profilePath = join(profileDir, "state.db");
+    await writeFile(profilePath, "dummy");
+    const defaultPath = join(hermesRoot, "state.db");
+    await writeFile(defaultPath, "dummy");
+
+    let defaultInput = 5000;
+    const healthy = (dbPath: string) => ({
+      querySessions: () => {
+        if (dbPath === profilePath) return [{ id: "ses-p1", model: "claude-sonnet-4", input_tokens: 200, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt }];
+        if (dbPath === defaultPath) return [{ id: "ses-d", model: "claude-sonnet-4", input_tokens: defaultInput, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt }];
+        throw new Error("unexpected database");
+      },
+      close: () => {},
+    });
+    const profileUnreadable = (dbPath: string) => ({
+      querySessions: () => {
+        if (dbPath === profilePath) throw new Error("Simulated read failure");
+        if (dbPath === defaultPath) return [{ id: "ses-d", model: "claude-sonnet-4", input_tokens: defaultInput, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt }];
+        throw new Error("unexpected database");
+      },
+      close: () => {},
+    });
+    const opts = { stateDir, claudeDir: claudeRoot, hermesDbPath: defaultPath,
+      hermesProfileDbPaths: [{ dbPath: profilePath, dbKey: "profiles/p1" }] };
+    const totalInput = async () => (await readFile(join(stateDir, "queue.jsonl"), "utf-8"))
+      .trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+      .reduce((sum, r) => sum + r.input_tokens, 0);
+
+    await executeSync({ ...opts, openHermesDb: healthy });
+    expect(await totalInput()).toBe(5600);
+
+    await rm(join(stateDir, "cursors.json"), { force: true });
+    defaultInput = 5300;
+    await executeSync({ ...opts, openHermesDb: profileUnreadable });
+    expect(await totalInput()).toBe(5700); // 400 + 5300, the growth is kept
+  });
+
+  it("defers an unreadable database in a database-only install", async () => {
+    // Without a file cursor the run never leaves the full-scan mode, so the
+    // deferral check keyed on the incremental path never applied and every
+    // sync repeated the same failed scan.
+    const hermesRoot = join(dataDir, "hermes");
+    await mkdir(hermesRoot, { recursive: true });
+    const dbPath = join(hermesRoot, "state.db");
+    await writeFile(dbPath, "dummy");
+    const rows = [
+      { id: "ses-h1", model: "claude-sonnet-4", input_tokens: 5000, output_tokens: 800, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const opts = { stateDir, hermesDbPath: dbPath };
+    await executeSync({ ...opts, openHermesDb: mockOpenHermesDb(rows) });
+
+    await rm(join(stateDir, "cursors.json"), { force: true });
+    const failing = () => ({
+      querySessions: () => { throw new Error("Simulated read failure"); },
+      close: () => {},
+    });
+    const run = async (db: ReturnType<typeof failing>) => {
+      const warnings: string[] = [];
+      await executeSync({ ...opts, openHermesDb: db, onProgress: (event) => {
+        if (event.phase === "warn" && event.message) warnings.push(event.message);
+      } });
+      return warnings;
+    };
+    const first = await run(failing);
+    expect(first.some((m) => m.includes("Simulated read failure"))).toBe(true);
+
+    const second = await run(failing);
+    expect(second.some((m) => m.includes("could not be re-read by a full scan"))).toBe(true);
+    expect(second.some((m) => m.includes("Simulated read failure"))).toBe(false);
   });
 
 

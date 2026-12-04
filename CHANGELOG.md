@@ -12,10 +12,6 @@
     the six-hour deferral window instead of repeating a full rescan every run.
     The deferral fingerprint covers the main file's size and mtime, so a
     repaired rollback-journal database is retried immediately.
-  - Migration `035-grok-session-key-prefix.sql` keeps the newer snapshot when
-    a bare grok row is newer than its prefixed counterpart (mixed-version
-    rollout), and folds via `UPDATE OR REPLACE` so a concurrent old-client
-    insert cannot abort it on the unique key.
   - `upgrade.sh` tags the images the containers are actually running for
     rollback, not the mutable `:local` / `:standalone` names: after a
     `--no-restart` pre-warm (or a failed `up -d`) the old code pointed
@@ -63,6 +59,38 @@
     replays (a replace), and a full scan that could not read every database
     of a source keeps the previous bucket totals instead of writing a
     partial aggregate over them.
+  - Sync's database carry logic is bounded on both sides: the Hermes
+    wildcard is only dropped once a replay rebuilt every Hermes bucket (a
+    profile still missing at replay time kept its rows carried, and
+    dropping the marker let its return SUM a cumulative table onto them —
+    5400 → 10400), an undiscovered profile sharing a bucket with a readable
+    database no longer lets the partial aggregate shrink it (5600 → 5400),
+    and a partial scan adopts the larger of the carried and fresh bucket so
+    real growth is not frozen. A database-only install now honours the
+    six-hour deferral too.
+  - Notify schedules one trailing retry after a state-lock-busy skip, so a
+    pending signal does not wait for the next hook or a manual sync.
+  - The organization members list no longer returns a legacy email-shaped
+    display name to any logged-in user; Join/Leave detects a failed refresh
+    from the refreshed data (SWR's revalidate-only mutate resolves on
+    error, so the old catch was unreachable) and keeps the optimistic
+    state; the teams page no longer offers Leave/Details on teams the admin
+    is not a member of; /sessions hides its zeroed overview when the
+    session request fails; a cleared season date names the required field;
+    and the code-verify and reset-password POST responses are
+    `private, no-store`.
+  - worker-read rejects a non-string usage `userId` like it already did for
+    `source`/`deviceId`, and the CLI keeps the same copy of a same-instant
+    duplicate snapshot the Worker does. A migration (036) rewrites
+    pre-canonicalization offset timestamps to UTC so session and season
+    windows bucket them on the correct day.
+  - `upgrade.sh` refuses to build when `git status` itself fails (the old
+    guard read empty stdout as "clean"), aborts at once when the health
+    probe's compose call fails instead of waiting out the timeout, and the
+    local G2 scan passes the tracked `osv-scanner.toml` so it agrees with
+    CI.
+  - The conditional-test-skip gate recognises `bun:test` namespace imports
+    again.
   - Admin team lists carry the requester's own role; public rankings and the
     profile page treat an email-shaped legacy name as absent; worker-read
     usage and session handlers canonicalize bare day bounds.
@@ -78,15 +106,22 @@
 - Round 66 build and gates: the `ws` override moves to `^8.23.0`
   (GHSA-37g9-w4hg-h9qr), and the stale picomatch ignore leaves
   `osv-scanner.toml` now that an upstream fix ships. `bun run test:e2e:cli`
-  runs as its own CI job (the sync/status/reset command entry points are
-  excluded from unit coverage on the grounds that this lane covers them, and
-  it ran nowhere; init/update/notify stay excluded but are exercised by
-  focused unit tests).
+  runs as its own CI job (init/update/notify are excluded from unit coverage
+  and covered by focused unit tests; the lane exercises the sync/status/reset,
+  session-sync and upload command flows end to end).
   The conditional-test-skip gate also recognises namespace imports
   (`import * as vt from "vitest"; vt.it.skipIf(...)`) and variable aliases
-  (`const t = it`, `const t = vt.it`), and only treats vitest's namespace
-  as a test namespace. The Caddy overlay's node-version comment matches the
-  Dockerfile pin (26.12.1).
+  (`const t = it`, `const t = vt.it`), and only treats vitest's and
+  `bun:test`'s namespaces as test namespaces. The Caddy overlay's
+  node-version comment matches the Dockerfile pin (26.12.1).
+- Docs corrected after round 67: the CLI-entry coverage claim now names
+  init/update/notify as the excluded entry points, the CHANGELOG no longer
+  describes migration 035 with the removed `UPDATE OR REPLACE` form, the
+  self-host README warns that editing the tracked `Caddyfile` trips
+  `upgrade.sh`'s clean-tree guard (commit it to the deployment branch, or
+  set `PEW_UPGRADE_ALLOW_DIRTY=1`), docs/32 stops claiming the local
+  acceptance scripts pass `--retries=0`, and the AGENTS probe list names
+  the probes the self-test actually runs.
 - Docs corrected after round 64: `PRIVACY.md` now documents the usage-evidence
   and accounting-detail payloads and the queue, cursor and credential files
   under `~/.config/pew/`, and says the project-reference gateway refuses a

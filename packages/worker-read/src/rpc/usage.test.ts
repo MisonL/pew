@@ -98,7 +98,10 @@ describe("usage RPC handlers", () => {
       { source: {} },
       { deviceId: 42 },
       { deviceId: [] },
-    ])("rejects a non-string filter instead of binding it: $source$deviceId", async (extra) => {
+      { userId: 123 },
+      { userId: {} },
+      { userId: [1] },
+    ])("rejects a non-string filter instead of binding it: $source$deviceId$userId", async (extra) => {
       // A number or object binds against a TEXT column and matches nothing —
       // a silently empty result for a filter the caller believes it applied.
       const res = await handleUsageRpc({
