@@ -14,6 +14,7 @@
 import { NextResponse } from "next/server";
 import { BodyTooLargeError, MAX_AUTH_BODY_BYTES, readBoundedJson } from "@pew/core";
 import { getDbRead, getDbWrite } from "@/lib/db";
+import { privateJson } from "@/lib/private-json";
 import {
   AUTH_CODE_VERIFY_RATE_LIMIT,
   clientIpKey,
@@ -154,7 +155,7 @@ export async function POST(request: Request) {
     }
 
     // 7. Return credentials (code is now consumed)
-    return NextResponse.json({
+    return privateJson({
       api_key: apiKey,
       email: user.email,
     });
