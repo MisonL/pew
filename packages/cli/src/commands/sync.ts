@@ -1149,9 +1149,13 @@ async function executeSyncScan(opts: InternalSyncOptions & {
     // fetch has no key to mark. Remember the source itself: the next run that
     // sees a Hermes database without a cursor replays (a replace) instead of
     // reading the whole cumulative table from a zero baseline and SUMming it
-    // onto the carried rows. The wildcard is dropped once a replay has
-    // rebuilt the queue, at which point an unseen key is genuinely new.
+    // onto the carried rows. It also marks the source incomplete for this
+    // scan: an undiscovered profile may share a bucket with a readable
+    // database, and that partial aggregate must not overwrite the carried
+    // bucket. The wildcard is only dropped once a replay has rebuilt every
+    // Hermes bucket — that is, when no carried Hermes row remains.
     if (priorQueueRows.some((record) => record.source === "hermes")) {
+      incompleteDbSources.add("hermes");
       const knownDb: Record<string, true> = cursors.knownDbSources ?? {};
       if (!knownDb["hermesSqlite:*"]) {
         knownDb["hermesSqlite:*"] = true;
@@ -1214,20 +1218,26 @@ async function executeSyncScan(opts: InternalSyncOptions & {
     // see during a cursor-loss fetch; it is as much a "previously synced"
     // marker as a concrete key.
     const knownByWildcard = isHermes && cursors.knownDbSources?.["hermesSqlite:*"];
-    if (!initialCursorEmpty && !prevCursor && (cursors.knownDbSources?.[dbSourceKey] || knownByWildcard)) {
-      const driverPath = driver.dbPath;
-      const deferEntry = driverPath ? cursors.replayDeferred?.[driverPath] : undefined;
-      if (driverPath && deferEntry && deferEntry.fingerprint === await databaseFingerprint(driverPath)
-        && Date.now() - deferEntry.at < REPLAY_DEFER_TTL_MS) {
-        // Same bound as files: a database the previous rescan could not read
-        // is not retried on every run while it stays unchanged.
-        onProgress?.({
-          source: driver.source,
-          phase: "warn",
-          message: `Skipping ${displayName}: it could not be re-read by a full scan and is unchanged; its carried records stay as they are`,
-        });
-        continue;
-      }
+    const knownDbSource = Boolean(cursors.knownDbSources?.[dbSourceKey] || knownByWildcard);
+    // A database the previous full scan could not read is not retried while
+    // it stays unchanged — incremental runs used to get this bound, but a
+    // database-only install never leaves the full-scan mode, so its retries
+    // were unbounded.
+    const driverPath = driver.dbPath;
+    const deferEntry = !prevCursor && driverPath ? cursors.replayDeferred?.[driverPath] : undefined;
+    if (knownDbSource && deferEntry && driverPath
+      && deferEntry.fingerprint === await databaseFingerprint(driverPath)
+      && Date.now() - deferEntry.at < REPLAY_DEFER_TTL_MS) {
+      // Same bound as files: a database the previous rescan could not read
+      // is not retried on every run while it stays unchanged.
+      onProgress?.({
+        source: driver.source,
+        phase: "warn",
+        message: `Skipping ${displayName}: it could not be re-read by a full scan and is unchanged; its carried records stay as they are`,
+      });
+      continue;
+    }
+    if (!initialCursorEmpty && !prevCursor && knownDbSource) {
       onProgress?.({
         source: driver.source,
         phase: "warn",
@@ -1263,10 +1273,11 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       if (initialCursorEmpty) {
         const carriedForSource = priorQueueRows.some((record) => record.source === driver.source);
         if (carriedForSource) {
-          // Only a full pass that FOLLOWED a replay opens the deferral
-          // window; an initial full scan still owes the replay once.
-          const driverPath = driver.dbPath;
-          if (opts.replayRestart && driverPath) {
+          // A failed read opens the deferral window regardless of whether the
+          // pass followed a replay: a locked database must not re-run the
+          // whole scan every sync, and a database-only install never leaves
+          // the full-scan mode to reach the incremental check.
+          if (driverPath) {
             const deferred: Record<string, { fingerprint: string; at: number }> = { ...(cursors.replayDeferred ?? {}) };
             deferred[driverPath] = { fingerprint: await databaseFingerprint(driverPath), at: Date.now() };
             cursors.replayDeferred = deferred;
@@ -1655,7 +1666,12 @@ async function executeSyncScan(opts: InternalSyncOptions & {
     ? records.map((record) => {
         if (!incompleteDbSources.has(record.source)) return record;
         const carried = carriedByKey.get(tokenRecordKey(record));
-        if (!carried) return record;
+        // A partial scan can only under-see a source — it never invents
+        // usage — but the databases it did read may have grown. Adopt the
+        // larger value, the same rule the Antigravity partition uses for a
+        // partial snapshot, so real growth is not dropped along with the
+        // shrink this keeps out.
+        if (!carried || record.total_tokens > carried.total_tokens) return record;
         keptPreviousBuckets++;
         return carried;
       })
@@ -1822,11 +1838,12 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // A durable absolute commit is recovered before the next parse or upload.
   // A crash between queue and cursor replacement cannot replay additive deltas.
   // The wildcard only bridges the gap between a loss fetch that could not see
-  // every profile and the replay it forces. That replay rebuilt the queue from
-  // the raw databases it could reach and left a concrete marker for each; the
-  // earlier carried rows are gone, so an unseen profile key seen from now on
-  // is genuinely new and summing it is correct.
-  if (opts.replayRestart && cursors.knownDbSources?.["hermesSqlite:*"]) {
+  // every profile and the replay it forces. It may only be dropped when that
+  // replay rebuilt every Hermes bucket: a profile that was STILL missing here
+  // had its rows carried, and dropping the wildcard would let its return SUM
+  // its cumulative table on top of them.
+  if (opts.replayRestart && cursors.knownDbSources?.["hermesSqlite:*"] &&
+    !carriedRecords.some((record) => record.source === "hermes")) {
     cursors.knownDbSources = Object.fromEntries(
       Object.entries(cursors.knownDbSources).filter(([key]) => key !== "hermesSqlite:*"),
     );
