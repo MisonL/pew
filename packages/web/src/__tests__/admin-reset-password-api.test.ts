@@ -97,6 +97,8 @@ describe("POST /api/admin/users/[userId]/reset-password", () => {
     const body = (await res.json()) as { token: string; expiresInMinutes: number };
     expect(body.token).toMatch(/^[A-Za-z0-9_-]{40,}$/);
     expect(body.expiresInMinutes).toBe(60);
+    // The response carries a reset token: no shared cache may keep it.
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     expect(mockAdminQuery).not.toHaveBeenCalled(); // allowlist short-circuit
   });
 

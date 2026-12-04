@@ -87,7 +87,10 @@ export async function POST(request: Request) {
 
     // Set the cookie for the signIn callback to read
     const secure = shouldUseSecureCookies();
-    const response = NextResponse.json({ valid: true });
+    // The response sets the credential cookie; keep it out of shared caches.
+    const response = NextResponse.json({ valid: true }, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
     response.cookies.set("pew-invite-code", code, {
       path: "/",
       httpOnly: true,

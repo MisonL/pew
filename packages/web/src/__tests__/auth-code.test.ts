@@ -416,6 +416,8 @@ describe("POST /api/auth/code/verify", () => {
     const body = await response.json();
     expect(body.api_key).toBe("pk_existing_key");
     expect(body.email).toBe("test@example.com");
+    // The response carries a freshly issued API key: no shared cache may keep it.
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
 
     // Verify code was marked as used AFTER user lookup succeeded
     expect(mockDbWrite.execute).toHaveBeenCalledWith(

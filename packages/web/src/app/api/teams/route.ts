@@ -156,7 +156,8 @@ export async function POST(request: Request) {
       throw batchErr;
     }
 
-    return NextResponse.json({
+    // The response carries the invite code; keep it out of shared caches.
+    return privateJson({
       id: teamId,
       name,
       slug: finalSlug,
