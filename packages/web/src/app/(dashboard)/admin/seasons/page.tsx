@@ -466,7 +466,7 @@ function EditSeasonRow({
             type="button"
             size="sm"
             onClick={handleSave}
-            disabled={submitting || !name.trim()}
+            disabled={submitting || !name.trim() || (isUpcoming && (!startDate || !endDate))}
             loading={submitting}
             icon={<Check strokeWidth={1.5} />}
           >

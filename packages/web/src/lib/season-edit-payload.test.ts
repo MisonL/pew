@@ -86,4 +86,11 @@ describe("buildSeasonPatch", () => {
       new Set(["start_date"] as const), false);
     expect(payload).toEqual({});
   });
+
+  it("names a cleared date field instead of throwing Invalid time value", () => {
+    expect(() => buildSeasonPatch(season, values({ startDate: "" }),
+      new Set(["start_date"] as const), true)).toThrow("Start date is required");
+    expect(() => buildSeasonPatch(season, values({ endDate: "  " }),
+      new Set(["end_date"] as const), true)).toThrow("End date is required");
+  });
 });
