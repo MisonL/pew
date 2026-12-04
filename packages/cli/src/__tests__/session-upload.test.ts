@@ -129,6 +129,19 @@ describe("deduplicateSessionRecords", () => {
     expect(result[0].snapshot_at).toBe("2026-03-09T12:00:00.000Z");
   });
 
+  it("keeps the last record when duplicate snapshots share the same instant", () => {
+    // The Worker dedupes with >=, so a same-instant fork must pick the same
+    // copy on both sides or the CLI clears a pending key the server stored
+    // differently.
+    const records: SessionQueueRecord[] = [
+      makeSessionRecord({ session_key: "claude-code|tie", total_messages: 2 }),
+      makeSessionRecord({ session_key: "claude-code|tie", total_messages: 99 }),
+    ];
+    const result = deduplicateSessionRecords(records);
+    expect(result).toHaveLength(1);
+    expect(result[0].total_messages).toBe(99);
+  });
+
   it("should keep earlier record if it has a later snapshot_at", () => {
     const records: SessionQueueRecord[] = [
       makeSessionRecord({

@@ -70,7 +70,7 @@ export function deduplicateSessionRecords(
     // Compare instants, not strings: ISO variants of different precision and
     // offset sort inconsistently ("...15:00:00+08:00" > "...12:00:00Z" despite
     // being five hours earlier).
-    if (!existing || Date.parse(r.snapshot_at) > Date.parse(existing.snapshot_at)) {
+    if (!existing || Date.parse(r.snapshot_at) >= Date.parse(existing.snapshot_at)) {
       map.set(r.session_key, r);
     }
   }
