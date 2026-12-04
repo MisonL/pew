@@ -284,6 +284,32 @@ describe("GET /api/organizations/[orgId]/members", () => {
     expect(json.members[0].user.name).toBeNull();
   });
 
+  it("prefers the nickname over a legacy email-shaped name", async () => {
+    // The other member lists (teams, rankings, profile) show the nickname;
+    // hardcoding it to null here turned a named user into "Anonymous".
+    resolveUser.mockResolvedValueOnce(USER);
+    mockDbRead.getOrganizationById.mockResolvedValueOnce({ id: "org-1" });
+    mockDbRead.listOrgMembers.mockResolvedValueOnce([
+      {
+        id: "member-1",
+        org_id: "org-1",
+        user_id: "user-1",
+        joined_at: "2026-01-01T00:00:00Z",
+        name: "alice@example.com",
+        nickname: "Ada",
+        image: null,
+        slug: "alice",
+      },
+    ]);
+
+    const res = await LIST_MEMBERS(makeOrgRequest("GET", "org-1/members"), {
+      params: Promise.resolve({ orgId: "org-1" }),
+    });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.members[0].user.name).toBe("Ada");
+  });
+
   it("should return 404 for non-existent org", async () => {
     resolveUser.mockResolvedValueOnce(USER);
     mockDbRead.getOrganizationById.mockResolvedValueOnce(null);

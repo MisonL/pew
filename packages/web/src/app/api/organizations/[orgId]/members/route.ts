@@ -44,8 +44,8 @@ export async function GET(
         id: r.user_id,
         // Rows written before round 64 carry the email as the display name;
         // this route is readable by any logged-in user, so the address must
-        // not leak here either.
-        name: publicDisplayName(null, r.name),
+        // not leak here either. The nickname wins, as on every other list.
+        name: publicDisplayName(r.nickname, r.name),
         image: r.image,
         slug: r.slug,
       },

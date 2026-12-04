@@ -94,6 +94,7 @@ export interface OrgMemberRow {
   org_id: string;
   user_id: string;
   name: string | null;
+  nickname?: string | null;
   image: string | null;
   slug: string | null;
   joined_at: string;
