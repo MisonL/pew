@@ -74,11 +74,14 @@ function runHook(
 		env: {
 			...process.env,
 			PATH: `${bunDir()}:${repoRoot}/node_modules/.bin:${process.env.PATH ?? ""}`,
+			// A caller env may override the environment (the missing-bun probe
+			// replaces PATH), but never the probe identity: a hook that commits
+			// must not be able to fall back to the repository's own identity.
+			...env,
 			GIT_AUTHOR_NAME: "l1-gate-selftest",
 			GIT_AUTHOR_EMAIL: "l1-selftest@pew.local",
 			GIT_COMMITTER_NAME: "l1-gate-selftest",
 			GIT_COMMITTER_EMAIL: "l1-selftest@pew.local",
-			...env,
 		},
 		encoding: "utf8",
 		timeout: timeoutMs,
@@ -123,31 +126,41 @@ function setupWorktree(): { wt: string; cleanup: () => void } {
 	const wt = join(owned, "wt");
 	// `git -C <worktree> config user.*` writes the SHARED .git/config: the
 	// probe identity used to leak into the invoking repository and every
-	// later commit of the maintainer's ran as l1-gate-selftest. Commits the
-	// hook might make get the identity through GIT_AUTHOR_*/GIT_COMMITTER_*
-	// (runHook), and the cleanup below fails the run if the repo's own
-	// identity changed anyway.
+	// later commit of the maintainer's ran as l1-gate-selftest. No current
+	// hook path commits, so the GIT_AUTHOR_*/GIT_COMMITTER_* that runHook
+	// pins are reserved for a future hook that does; the cleanup below fails
+	// the run if the repo's own identity changed anyway.
 	const configBefore = {
 		email: git(["-C", repoRoot, "config", "--get", "user.email"], repoRoot).stdout,
 		name: git(["-C", repoRoot, "config", "--get", "user.name"], repoRoot).stdout,
 	};
-	const add = git(["-C", repoRoot, "worktree", "add", "--detach", wt, "HEAD"], repoRoot);
-	if (add.status !== 0) {
-		throw new Error(`worktree add failed: ${add.stderr}`);
-	}
-	const link = spawnSync(
-		"sh",
-		[join(repoRoot, "scripts/snapshot-node-modules.sh"), repoRoot, wt],
-		{ encoding: "utf8" },
-	);
-	if (link.status !== 0) {
-		throw new Error(`snapshot-node-modules failed: ${link.stderr}`);
+	const discard = () => {
+		git(["-C", repoRoot, "worktree", "remove", "--force", wt], repoRoot);
+		rmSync(owned, { recursive: true, force: true });
+	};
+	try {
+		const add = git(["-C", repoRoot, "worktree", "add", "--detach", wt, "HEAD"], repoRoot);
+		if (add.status !== 0) {
+			throw new Error(`worktree add failed: ${add.stderr}`);
+		}
+		const link = spawnSync(
+			"sh",
+			[join(repoRoot, "scripts/snapshot-node-modules.sh"), repoRoot, wt],
+			{ encoding: "utf8" },
+		);
+		if (link.status !== 0) {
+			throw new Error(`snapshot-node-modules failed: ${link.stderr}`);
+		}
+	} catch (e) {
+		// A half-set-up probe must not leak its worktree registration or its
+		// temp directory into the invoking repository.
+		discard();
+		throw e;
 	}
 	return {
 		wt,
 		cleanup: () => {
-			git(["-C", repoRoot, "worktree", "remove", "--force", wt], repoRoot);
-			rmSync(owned, { recursive: true, force: true });
+			discard();
 			const configAfter = {
 				email: git(["-C", repoRoot, "config", "--get", "user.email"], repoRoot).stdout,
 				name: git(["-C", repoRoot, "config", "--get", "user.name"], repoRoot).stdout,
@@ -289,10 +302,35 @@ function main(): void {
 	const baseline = readProbeBaseline();
 	const { wt, cleanup } = setupWorktree();
 	let probeResults: ProbeResult[] = [];
+	let probeError: unknown;
+	let probesThrew = false;
 	try {
 		probeResults = runProbes(wt, baseline);
-	} finally {
+	} catch (e) {
+		probesThrew = true;
+		probeError = e;
+	}
+	let cleanupError: unknown;
+	let cleanupThrew = false;
+	try {
 		cleanup();
+	} catch (e) {
+		cleanupThrew = true;
+		cleanupError = e;
+	}
+	if (probesThrew && cleanupThrew) {
+		// Report both: a cleanup failure (for example the identity guard) must
+		// not hide why the probes themselves stopped.
+		throw new AggregateError(
+			[probeError, cleanupError],
+			"l1-gate-selftest: probes threw and cleanup failed",
+		);
+	}
+	if (probesThrew) {
+		throw probeError;
+	}
+	if (cleanupThrew) {
+		throw cleanupError;
 	}
 
 	const failures = probeResults.filter((p) => !p.ok);
