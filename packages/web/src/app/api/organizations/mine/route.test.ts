@@ -50,11 +50,14 @@ describe("GET /api/organizations/mine error handling", () => {
     expect(res.status).toBe(200);
     expect(mockDbRead.listOrganizations).toHaveBeenCalledTimes(1);
     expect(mockDbRead.listUserOrganizations).not.toHaveBeenCalled();
-    const body = (await res.json()) as { organizations: Array<{ id: string; name: string; slug: string; logoUrl: string | null }> };
+    const body = (await res.json()) as { organizations: Array<{ id: string; name: string; slug: string; logoUrl: string | null }>; scope?: string };
     expect(body.organizations).toEqual([
       { id: "o1", name: "Acme", slug: "acme", logoUrl: "https://x/y.png" },
       { id: "o2", name: "Globex", slug: "globex", logoUrl: null },
     ]);
+    // The list is every organization, not the caller's memberships; clients
+    // must not read it as a membership answer.
+    expect(body.scope).toBe("all");
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
@@ -68,10 +71,11 @@ describe("GET /api/organizations/mine error handling", () => {
     expect(res.status).toBe(200);
     expect(mockDbRead.listUserOrganizations).toHaveBeenCalledWith("u1");
     expect(mockDbRead.listOrganizations).not.toHaveBeenCalled();
-    const body = (await res.json()) as { organizations: Array<{ id: string }> };
+    const body = (await res.json()) as { organizations: Array<{ id: string }>; scope?: string };
     expect(body.organizations).toEqual([
       { id: "o3", name: "My Org", slug: "my-org", logoUrl: null },
     ]);
+    expect(body.scope).toBe("membership");
   });
 
   it("returns empty organizations array when table is missing", async () => {

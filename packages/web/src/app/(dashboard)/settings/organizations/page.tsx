@@ -54,7 +54,7 @@ export default function OrganizationsPage() {
   const { data: allData, error: allError, isLoading: allLoading, mutate: mutateAll } =
     useSWR<{ organizations: Organization[] }>("/api/organizations", fetcher);
   const { data: mineData, error: mineError, isLoading: mineLoading, mutate: mutateMine } =
-    useSWR<{ organizations: Organization[] }>("/api/organizations/mine", fetcher);
+    useSWR<{ organizations: Organization[]; scope?: string }>("/api/organizations/mine", fetcher);
 
   const [overrides, setOverrides] = useState<
     Map<string, { joined: boolean; delta: number }>
@@ -151,7 +151,7 @@ export default function OrganizationsPage() {
         // cannot detect it; the refreshed data is the signal.
         try {
           const [, mine] = await Promise.all([mutateAll(), mutateMine()]);
-          if (!membershipReflected(mine?.organizations, orgId, action)) {
+          if (!membershipReflected(mine?.organizations, orgId, action, mine?.scope)) {
             setActionError("The change was saved, but refreshing the list failed — reload to see the current state");
             return;
           }
