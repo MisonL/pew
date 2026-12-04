@@ -45,6 +45,13 @@ describe("conditional test skip scanner", () => {
     expect(v).toHaveLength(1);
   });
 
+  it("flags a bun:test namespace import", () => {
+    // The L2 suite imports from "bun:test"; narrowing namespace recognition to
+    // vitest alone left conditional skips there undetectable by this gate.
+    const v = scan('import * as bt from "bun:test";\nbt.test.skipIf(!ok)("x", () => {});');
+    expect(v).toHaveLength(1);
+  });
+
   it("does not treat another module's namespace import as a test namespace", () => {
     // The namespace registration ignored the import source, so an ordinary
     // `utils.test.skipIf(...)` member chain was flagged and blocked commits.
