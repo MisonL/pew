@@ -251,7 +251,9 @@ exit 0
     let stderr = "";
     child.stderr?.on("data", (c) => { stderr += c; });
     child.on("error", reject);
-    child.on("exit", (code, signal) => resolve({
+    // 'close' guarantees the stderr pipe is drained; 'exit' may fire first
+    // and resolve with a truncated transcript (see upgrade.test.ts).
+    child.on("close", (code, signal) => resolve({
       code: code ?? -1,
       signal,
       stderr,
