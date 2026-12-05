@@ -81,13 +81,16 @@ export function isNonNegativeInteger(n: unknown): n is number {
  *
  * Returns `null` for anything `isValidISODate` rejects. Every persisted
  * timestamp is compared and grouped as a raw string (the `usage_records`
- * unique key, `excluded.snapshot_at >= session_records.snapshot_at`, the
- * `hour_start` range predicates, `date(hour_start)` bucketing), and ISO
- * variants do not sort consistently: `"10:00:00Z"` and `"10:00:00.000Z"`
- * are different rows for the same hour, while `"...15:00:00+08:00"` sorts
- * above `"...12:00:00Z"` even though it is five hours earlier. Collapsing
- * every accepted form to `toISOString()` output keeps one instant equal to
- * one string, which is what makes the string comparisons correct.
+ * unique key, the `hour_start` range predicates, `date(hour_start)`
+ * bucketing), and ISO variants do not sort consistently: `"10:00:00Z"` and
+ * `"10:00:00.000Z"` are different rows for the same hour, while
+ * `"...15:00:00+08:00"` sorts above `"...12:00:00Z"` even though it is five
+ * hours earlier. Collapsing every accepted form to `toISOString()` output
+ * keeps one instant equal to one string, which is what makes the string
+ * comparisons correct. (The session UPSERT's `snapshot_at` guard compares
+ * with `julianday()` instead — format-tolerant, but an instant-resolution
+ * comparison still needs the canonical form to be exact: julianday keeps
+ * the milliseconds, and 1 ms apart must compare as different snapshots.)
  *
  * Sub-millisecond precision is truncated because JavaScript dates carry
  * milliseconds; sources such as Grok session summaries emit microseconds.
@@ -294,9 +297,11 @@ export function validateSessionIngestRecord(
     };
   }
 
-  // Date fields — canonicalized so one instant is one string. `snapshot_at`
-  // is compared lexicographically in the session UPSERT guard, so a
-  // non-canonical form must not reach the database.
+  // Date fields — canonicalized so one instant is one string. The session
+  // UPSERT guard compares `snapshot_at` with julianday() (format-tolerant),
+  // but a non-canonical form still must not reach the database: julianday
+  // keeps milliseconds, so the canonical spelling is what makes two
+  // snapshots 1 ms apart compare as different instants.
   const startedAt = canonicalUtcTimestamp(rec.started_at);
   if (startedAt === null) {
     return { valid: false, error: `record[${index}]: invalid started_at format` };
