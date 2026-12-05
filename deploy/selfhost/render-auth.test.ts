@@ -28,7 +28,9 @@ function run(env: Record<string, string>, outDir: string) {
     let stderr = "";
     child.stderr?.on("data", (chunk) => { stderr += chunk; });
     child.on("error", reject);
-    child.on("exit", (code) => resolve({ code: code ?? -1, stderr }));
+    // 'close' guarantees the stderr pipe is drained; 'exit' may fire first
+    // and resolve with truncated stderr (see upgrade.test.ts).
+    child.on("close", (code) => resolve({ code: code ?? -1, stderr }));
   });
 }
 
@@ -49,7 +51,9 @@ function runWithoutPath(outDir: string) {
     let stderr = "";
     child.stderr?.on("data", (chunk) => { stderr += chunk; });
     child.on("error", reject);
-    child.on("exit", (code) => resolve({ code: code ?? -1, stderr }));
+    // 'close' guarantees the stderr pipe is drained; 'exit' may fire first
+    // and resolve with truncated stderr (see upgrade.test.ts).
+    child.on("close", (code) => resolve({ code: code ?? -1, stderr }));
   });
 }
 

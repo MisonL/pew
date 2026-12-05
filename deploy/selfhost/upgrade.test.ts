@@ -177,7 +177,13 @@ exec "$@"
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
-    child.once("exit", (code) => done({ code, out }));
+    // 'close', not 'exit': 'exit' can fire before the stdio pipes have been
+    // drained, and this promise hands the accumulated output to callers that
+    // assert on it. The git-status guard path — two stderr lines then exit 1
+    // — is the shortest-lived child in this suite and lost its output that
+    // way on a loaded CI runner (combined-line run 47525796628: non-zero
+    // code, empty `out`).
+    child.once("close", (code) => done({ code, out }));
   });
 
   return { root, argvLog, selfhost, run, flockLog: join(root, "flock.log") };
