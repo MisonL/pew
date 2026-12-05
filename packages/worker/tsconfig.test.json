@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    // Tests import @pew/core, whose package types point at dist — and a plain
+    // `-p` typecheck never builds the declaration references that produce
+    // it. Resolve the workspace package to its source instead, the same
+    // reasoning as worker-read's tests importing ../../core/src directly.
+    "rootDir": "../..",
+    "paths": { "@pew/core": ["../core/src/index.ts"] }
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"]
+}

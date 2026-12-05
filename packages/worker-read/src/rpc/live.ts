@@ -5,6 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
+import { isValidOptionalFilter } from "./filters";
 import { clampedLimit } from "./pagination";
 import { isValidUserId } from "./sessions";
 
@@ -124,11 +125,19 @@ async function handleGetRecentActivity(
   const conditions = ["julianday(hour_start) >= julianday('now', '-1 hour')"];
   const params: unknown[] = [];
 
-  if (req.userId) {
+  if (req.userId !== undefined) {
+    // An object userId reaches bind() as a 500 and a number silently matches
+    // nothing; the optional filter takes the same guard as the required one.
+    if (!isValidUserId(req.userId)) {
+      return Response.json({ error: "userId must be a non-empty string" }, { status: 400 });
+    }
     conditions.push("user_id = ?");
     params.push(req.userId);
   }
 
+  if (!isValidOptionalFilter(req.source)) {
+    return Response.json({ error: "source must be a string" }, { status: 400 });
+  }
   if (req.source) {
     conditions.push("source = ?");
     params.push(req.source);

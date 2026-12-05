@@ -109,6 +109,29 @@ describe("deduplicateSessionRecords", () => {
     expect(result[0].total_messages).toBe(40);
   });
 
+  it("keeps a valid snapshot when a corrupt snapshot_at is already queued", () => {
+    // A hand-edited or torn queue row can carry an unparseable snapshot_at.
+    // Date.parse gives NaN, every comparison against it is false, and the
+    // corrupt row would win the dedupe, get rejected by the ingest contract,
+    // and take the valid snapshot down with it when the batch is compacted.
+    const records: SessionQueueRecord[] = [
+      makeSessionRecord({
+        session_key: "claude-code|aaa",
+        snapshot_at: "not-a-date",
+        total_messages: 2,
+      }),
+      makeSessionRecord({
+        session_key: "claude-code|aaa",
+        snapshot_at: "2026-03-09T12:00:00.000Z",
+        total_messages: 40,
+      }),
+    ];
+
+    const result = deduplicateSessionRecords(records);
+    expect(result).toHaveLength(1);
+    expect(result[0].total_messages).toBe(40);
+  });
+
   it("keeps only the latest snapshot_at for duplicate session_keys", () => {
     const records: SessionQueueRecord[] = [
       makeSessionRecord({

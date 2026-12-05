@@ -27,6 +27,10 @@ const cases: Array<[string, Handler, Record<string, unknown>]> = [
   ["organizations.listForUser", handleOrganizationsRpc, {}],
   ["auth.userHasUnusedInvite", handleAuthRpc, {}],
   ["live.getUserStats", handleLiveRpc, {}],
+  // getRecentActivity's userId is an optional filter; a malformed one must be
+  // rejected the same way instead of binding an object (500) or a number
+  // (silently matching nothing).
+  ["live.getRecentActivity", handleLiveRpc, {}],
   ["settings.getUser", handleSettingsRpc, { key: "theme" }],
   ["admin.getUser", handleAdminRpc, {}],
   ["devices.list", handleDevicesRpc, {}],

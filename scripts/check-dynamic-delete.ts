@@ -70,6 +70,9 @@ interface OxcNode {
   object?: OxcNode;
   property?: OxcNode;
   computed?: boolean;
+  name?: string;
+  callee?: OxcNode;
+  arguments?: OxcNode[];
   [key: string]: unknown;
 }
 
@@ -93,6 +96,34 @@ function isDynamicComputedTail(expr: OxcNode | undefined): boolean {
     if (Array.isArray(q.expressions) && q.expressions.length === 0) return false;
   }
   return true;
+}
+
+// The key argument of Reflect.deleteProperty: a static literal is equivalent
+// to `delete obj.staticName`; anything computed at runtime is the same dynamic
+// delete the unary form is banned for.
+function isDynamicKeyArgument(arg: OxcNode | undefined): boolean {
+  if (!arg) return true;
+  if (arg.type === "Literal") return false;
+  if (arg.type === "TemplateLiteral") {
+    const q = arg as unknown as { expressions: unknown[] };
+    if (Array.isArray(q.expressions) && q.expressions.length === 0) return false;
+  }
+  return true;
+}
+
+function report(node: OxcNode, path: string, src: string, out: Violation[]): void {
+  const startPos = node.start ?? 0;
+  const line = node.loc?.start.line ?? posToLine(src, startPos);
+  const col = node.loc?.start.column ?? posToCol(src, startPos);
+  const endPos = node.end ?? startPos;
+  const site = `${path}:${line}`;
+  if (site in ALLOWED_SITES) return;
+  out.push({
+    path,
+    line,
+    col: col + 1,
+    snippet: (src.slice(startPos, endPos).split("\n")[0] ?? "").trim(),
+  });
 }
 
 function posToLine(src: string, pos: number): number {
@@ -121,19 +152,24 @@ function collect(
   if (!node || typeof node !== "object") return;
   if (node.type === "UnaryExpression" && node.operator === "delete") {
     if (isDynamicComputedTail(node.argument)) {
-      const startPos = node.start ?? 0;
-      const line = node.loc?.start.line ?? posToLine(src, startPos);
-      const col = node.loc?.start.column ?? posToCol(src, startPos);
-      const endPos = node.end ?? startPos;
-      const site = `${path}:${line}`;
-      if (!(site in ALLOWED_SITES)) {
-        out.push({
-          path,
-          line,
-          col: col + 1,
-          snippet: (src.slice(startPos, endPos).split("\n")[0] ?? "").trim(),
-        });
-      }
+      report(node, path, src, out);
+    }
+  }
+  // Reflect.deleteProperty(obj, key) is the standard equivalent of a dynamic
+  // delete and must not slip past the gate.
+  if (node.type === "CallExpression") {
+    const callee = node.callee as OxcNode | undefined;
+    if (
+      callee?.type === "MemberExpression" &&
+      callee.object?.type === "Identifier" &&
+      callee.object.name === "Reflect" &&
+      callee.property?.type === "Identifier" &&
+      callee.property.name === "deleteProperty" &&
+      Array.isArray(node.arguments) &&
+      node.arguments.length >= 2 &&
+      isDynamicKeyArgument(node.arguments[1])
+    ) {
+      report(node, path, src, out);
     }
   }
   for (const key in node) {

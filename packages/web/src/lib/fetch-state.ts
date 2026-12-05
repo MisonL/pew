@@ -8,5 +8,9 @@
  * from real absence. Callers ask this instead of guessing from `length`.
  */
 export function failedToLoad(data: unknown, error: unknown): boolean {
-  return data === undefined && error !== undefined && error !== null;
+  // null counts as no data: hooks such as useDevices normalize SWR's
+  // undefined to null (`data ?? null`) before pages see it.
+  return (
+    (data === undefined || data === null) && error !== undefined && error !== null
+  );
 }

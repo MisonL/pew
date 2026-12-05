@@ -45,7 +45,11 @@ git checkout-index --all --prefix="$snapshot/"
 
 # Staged manifests must match the installed worktree copies: node_modules
 # is reused read-only below, so a staged manifest that diverges from the
-# worktree would check a dependency set that was never installed.
+# worktree would check a dependency set that was never installed. This
+# pairing cannot prove node_modules matches the lockfile on its own — a
+# manifest + lock committed without a real install still reuses the old
+# tree. That residue fails loudly (tsc "Cannot find module") the moment
+# anything imports the missing package, which is the direction we want.
 for f in package.json bun.lock; do
   if [ ! -f "$snapshot/$f" ]; then
     echo "pre-commit: staged $f is required" >&2

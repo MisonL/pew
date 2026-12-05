@@ -10,4 +10,12 @@ describe("failedToLoad", () => {
     expect(failedToLoad(undefined, undefined)).toBe(false);
     expect(failedToLoad(undefined, null)).toBe(false);
   });
+
+  it("treats a normalized null as no data too", () => {
+    // Hooks like useDevices normalize SWR's undefined to null (`data ?? null`)
+    // before handing it to pages; a failed load is then (null, error), and
+    // the empty state must not claim the user has no devices.
+    expect(failedToLoad(null, new Error("boom"))).toBe(true);
+    expect(failedToLoad(null, null)).toBe(false);
+  });
 });

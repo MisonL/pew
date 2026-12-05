@@ -501,6 +501,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         antigravity: opts.previousAntigravityCursor,
         accountingSchemaVersion: ACCOUNTING_SCHEMA_VERSION,
         files: {},
+        knownFilePaths: cursors.knownFilePaths,
         updatedAt: null,
       });
       return executeSyncInternal(opts);
@@ -1026,11 +1027,18 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       phase: "warn",
       message: "Replay condition detected — clearing cursors and restarting full scan",
     });
+    // Keep the knownFilePaths memory: the rescan below replaces what it can
+    // see, but a source that is invisible for the whole rescan keeps its
+    // carried rows with no cursor. Dropping the markers here would make the
+    // next incremental run treat those files as brand new and SUM their
+    // whole history (prune keeps the markers when the path merely cannot be
+    // examined, EACCES/EIO, and only drops them on ENOENT).
     await cursorStore.save({
       version: 1,
       antigravity: opts.previousAntigravityCursor,
       accountingSchemaVersion: ACCOUNTING_SCHEMA_VERSION,
       files: {},
+      knownFilePaths: cursors.knownFilePaths,
       updatedAt: null,
     });
     return executeSyncInternal({ ...opts, replayRestart: true });
@@ -1293,6 +1301,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         antigravity: opts.previousAntigravityCursor,
         accountingSchemaVersion: ACCOUNTING_SCHEMA_VERSION,
         files: {},
+        knownFilePaths: cursors.knownFilePaths,
         updatedAt: null,
       });
       // This rescan IS the replay the carried rows were owed. Flagging it
@@ -1364,6 +1373,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         antigravity: opts.previousAntigravityCursor,
         accountingSchemaVersion: ACCOUNTING_SCHEMA_VERSION,
         files: {},
+        knownFilePaths: cursors.knownFilePaths,
         updatedAt: null,
       });
       return executeSyncInternal(opts);

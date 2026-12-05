@@ -64,13 +64,22 @@ export function deduplicateSessionRecords(
 ): SessionQueueRecord[] {
   if (records.length === 0) return [];
 
+  // An unparseable snapshot_at (a hand-edited or torn queue row) must never
+  // win the dedupe: Date.parse gives NaN, every comparison against NaN is
+  // false, and the corrupt row would be rejected by the ingest contract and
+  // take the valid snapshot down with it when the batch is compacted.
+  const snapshotInstant = (value: string): number => {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+  };
+
   const map = new Map<string, SessionQueueRecord>();
   for (const r of records) {
     const existing = map.get(r.session_key);
     // Compare instants, not strings: ISO variants of different precision and
     // offset sort inconsistently ("...15:00:00+08:00" > "...12:00:00Z" despite
     // being five hours earlier).
-    if (!existing || Date.parse(r.snapshot_at) >= Date.parse(existing.snapshot_at)) {
+    if (!existing || snapshotInstant(r.snapshot_at) >= snapshotInstant(existing.snapshot_at)) {
       map.set(r.session_key, r);
     }
   }
