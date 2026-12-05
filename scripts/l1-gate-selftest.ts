@@ -146,7 +146,21 @@ function setupWorktree(): { wt: string; cleanup: () => void } {
 	// caller's original error is never replaced by its own teardown.
 	const settle = (): string[] => {
 		const problems: string[] = [];
-		git(["-C", repoRoot, "worktree", "remove", "--force", wt], repoRoot);
+		const removed = git(["-C", repoRoot, "worktree", "remove", "--force", wt], repoRoot);
+		if (removed.status !== 0) {
+			// A locked worktree needs the double force; anything that still
+			// fails here must be reported — a dangling registration is
+			// exactly what this teardown exists to prevent.
+			const forced = git(
+				["-C", repoRoot, "worktree", "remove", "--force", "--force", wt],
+				repoRoot,
+			);
+			if (forced.status !== 0) {
+				problems.push(
+					`removing the probe worktree registration failed: ${forced.stderr.trim()}`,
+				);
+			}
+		}
 		try {
 			rmSync(owned, { recursive: true, force: true });
 		} catch (e) {
@@ -328,6 +342,29 @@ function main(): void {
 	const measure = process.argv.includes("--measure");
 	const baseline = readProbeBaseline();
 	const { wt, cleanup } = setupWorktree();
+	// Ctrl-C / CI timeouts must not leave the probe worktree registered: the
+	// in-process try/catch cannot see a signal kill, so tear down here and
+	// exit with the conventional status.
+	let cleanedUp = false;
+	const runCleanup = (): unknown => {
+		if (cleanedUp) return undefined;
+		cleanedUp = true;
+		try {
+			cleanup();
+			return undefined;
+		} catch (e) {
+			return e;
+		}
+	};
+	const onSignal = (signal: NodeJS.Signals): void => {
+		const error = runCleanup();
+		if (error !== undefined) {
+			console.error(String(error));
+		}
+		process.exit(signal === "SIGINT" ? 130 : 143);
+	};
+	process.once("SIGINT", onSignal);
+	process.once("SIGTERM", onSignal);
 	let probeResults: ProbeResult[] = [];
 	let probeError: unknown;
 	let probesThrew = false;
@@ -337,14 +374,8 @@ function main(): void {
 		probesThrew = true;
 		probeError = e;
 	}
-	let cleanupError: unknown;
-	let cleanupThrew = false;
-	try {
-		cleanup();
-	} catch (e) {
-		cleanupThrew = true;
-		cleanupError = e;
-	}
+	const cleanupError = runCleanup();
+	const cleanupThrew = cleanupError !== undefined;
 	if (probesThrew && cleanupThrew) {
 		// Report both: a cleanup failure (for example the identity guard) must
 		// not hide why the probes themselves stopped.
