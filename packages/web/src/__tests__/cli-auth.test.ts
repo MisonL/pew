@@ -308,6 +308,10 @@ describe("GET /api/auth/cli", () => {
       const location = res.headers.get("Location")!;
       expect(location).toContain("localhost:9999");
       expect(location).toContain("api_key=existing-key-123");
+      // The Location carries the key: the redirect must be marked like every
+      // other credential response.
+      expect(res.headers.get("Cache-Control")).toContain("no-store");
+      expect(res.headers.get("Cache-Control")).toContain("private");
     });
 
     it("should accept 127.0.0.1 callback URLs", async () => {

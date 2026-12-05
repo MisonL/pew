@@ -161,7 +161,12 @@ export async function GET(request: Request) {
       redirectUrl.searchParams.set("state", state);
     }
 
-    return NextResponse.redirect(redirectUrl.toString());
+    // The Location carries the fresh API key; mark the redirect like every
+    // other credential response (private, no-store) rather than relying on
+    // 307 being absent from the heuristic-cacheable list.
+    return NextResponse.redirect(redirectUrl.toString(), {
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch (err) {
     console.error("CLI auth error:", err);
     return NextResponse.json(
