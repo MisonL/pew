@@ -3,6 +3,33 @@
 ## Unreleased
 
 ### Fixed
+- Round 69 fixes:
+  - A replay restart no longer drops the knownFilePaths memory along with
+    the cursors: a file source that could not be examined during the rescan
+    (EACCES/EIO — ENOENT remains prune's documented trade-off) kept its
+    carried rows unstamped, and the next incremental run read the file from
+    zero and SUMmed its whole history on top of them. The four
+    clear-and-rescan saves now carry the markers through.
+  - A corrupt `snapshot_at` (an unparseable date, hence NaN) can no longer
+    win the session dedupe and take the batch down with it when the queue
+    compacts: NaN sorts below every real instant now.
+  - `packages/worker`'s tests get their own noEmit tsc lane. The static
+    gate's comment claimed they were already covered, but no entry point
+    ever ran that config, so a type error in a worker test was invisible to
+    the hook and CI (vitest only transpiles).
+  - The L1 self-test teardown reports `git worktree remove` failures
+    (retrying a locked registration with the double force) and now settles
+    on SIGINT/SIGTERM before exiting 130/143; an injected timeout used to
+    leak the probe worktree registration and its temp directory.
+  - `failedToLoad` treats a normalized null as no data, so a failed device
+    list no longer renders the "pair a device" empty state underneath the
+    error banner.
+  - `live.getRecentActivity` validates its optional userId and source
+    filters (400 instead of a bind-time 500 or a silent empty match).
+  - The CLI-key redirect response is `private, no-store` like the other
+    credential responses.
+  - The dynamic-delete gate catches `Reflect.deleteProperty(obj, key)` with
+    a computed key.
 - Round 68 fixes:
   - Sync's partial-coverage carry protection closes two holes: a replay that
     kept a carried Hermes bucket by substitution (fresh smaller than carried)
