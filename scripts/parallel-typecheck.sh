@@ -27,11 +27,15 @@ PIDS+=($!)
 # part of a composite emit: they import helpers across package roots), so
 # without these lanes vitest's esbuild transpile would be the only pass over
 # them — it never checks types. worker-read's own config is standalone but its
-# build still excludes tests, so it needs the explicit noEmit lane below.
-# packages/worker does not: its tsconfig.json includes src/**/*.test.ts in the
-# program already, so `bun run typecheck` (CI lint) checks its tests via the
-# package's own `tsc -b`; this script only builds the test-free build config.
+# build still excludes tests, so it needs the explicit noEmit lane below;
+# packages/worker's tsconfig.json includes src/**/*.test.ts in the program,
+# but nothing runs it in build mode — a plain `tsc -b` of its package config
+# would also emit declarations for the tests, so the tests get their own
+# noEmit lane instead.
 tsc --noEmit -p packages/worker-read/tsconfig.test.json &
+PIDS+=($!)
+
+tsc --noEmit -p packages/worker/tsconfig.test.json &
 PIDS+=($!)
 
 tsc -b deploy/selfhost/tsconfig.json &
