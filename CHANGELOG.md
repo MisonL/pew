@@ -30,6 +30,10 @@
     credential responses.
   - The dynamic-delete gate catches `Reflect.deleteProperty(obj, key)` with
     a computed key.
+  - The selfhost test helpers settle on the child's `close` event instead of
+    `exit`; `exit` can fire before the stdio pipes are drained, which is how
+    the upgrade suite's git-status case failed once on the combined CI line
+    with a non-zero exit code and an empty captured output.
 - Round 68 fixes:
   - Sync's partial-coverage carry protection closes two holes: a replay that
     kept a carried Hermes bucket by substitution (fresh smaller than carried)
