@@ -2226,6 +2226,59 @@ describe("executeSync", () => {
     expect(at1030!.input_tokens).toBe(2000); // NOT 4000 (SUM on top of the carried row)
   });
 
+  it("keeps a hidden file source's knownFilePaths through a replay rescan", async () => {
+    // Scenario: a replay restart (here, the OpenCode file gets a new inode)
+    // clears every cursor and restarts as a full scan. While that rescan
+    // runs, an entire file source cannot be examined (EACCES: the directory
+    // mid-chmod, a volume stalling). Its queue rows are carried, but the old
+    // clear-and-rescan save dropped every knownFilePaths marker with them,
+    // so when the source returns no cursor and no marker exist and the next
+    // incremental run reads the file from offset 0 and SUMs its whole
+    // history on top of the carried row. prune already promises to keep the
+    // marker when a path merely cannot be examined; ENOENT (a path that is
+    // really gone) stays the documented accepted trade-off.
+    const claudeDir = join(dataDir, ".claude", "projects", "proj-r69-visible");
+    await mkdir(claudeDir, { recursive: true });
+    await writeFile(
+      join(claudeDir, "session.jsonl"),
+      `${claudeLine("2026-03-07T10:15:00.000Z", 1000, 100)}\n`,
+    );
+    const ocDir = join(dataDir, "opencode", "message", "ses_r69");
+    await mkdir(ocDir, { recursive: true });
+    const ocFile = join(ocDir, "msg_001.json");
+    const ocBody = opencodeMsg(1771120749059, 10, 5);
+    await writeFile(ocFile, ocBody);
+
+    const opts = {
+      stateDir,
+      deviceId: "dev-1",
+      claudeDir: join(dataDir, ".claude"),
+      openCodeMessageDir: join(dataDir, "opencode", "message"),
+    };
+    await executeSync(opts);
+
+    // Make the Claude tree unreadable, then force a replay via the OpenCode
+    // inode. The full rescan can discover no Claude file and cannot stat it.
+    const projectsDir = join(dataDir, ".claude", "projects");
+    await chmod(projectsDir, 0o000);
+    await replaceFileWithNewInode(ocFile, ocBody);
+    try {
+      await executeSync(opts);
+    } finally {
+      await chmod(projectsDir, 0o755);
+    }
+
+    // The source is readable again; the next run is incremental.
+    await executeSync(opts);
+
+    const rows = (await readFile(join(stateDir, "queue.jsonl"), "utf8"))
+      .trim().split("\n").map((line) => JSON.parse(line) as QueueRecord);
+    const claude = rows.find((r) => r.source === "claude-code");
+    expect(claude).toBeDefined();
+    expect(claude!.input_tokens).toBe(1000); // NOT 2000 (SUM over the carried row)
+    expect(claude!.output_tokens).toBe(100); // NOT 200
+  });
+
   it("should trigger one-time full rescan when upgrading from old cursors.json without knownFilePaths", async () => {
     // Scenario: existing cursors.json from pre-v1.6.0 lacks knownFilePaths.
     // First sync after upgrade should detect this and restart as full scan,
