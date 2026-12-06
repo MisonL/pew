@@ -11,8 +11,13 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
  * Run the gate against stub tools so the cache behaviour can be observed
  * without hitting the network or requiring osv-scanner/gitleaks locally.
  */
-function runGate(opts: { forceFresh: boolean }): {
+function runGate(opts: {
+  forceFresh: boolean;
+  stub?: Record<string, string>;
+  env?: Record<string, string>;
+}): {
   status: number | null;
+  output: string;
   cache: Record<string, unknown>;
 } {
   const binDir = mkdtempSync(join(tmpdir(), "pew-g2-bin-"));
@@ -26,6 +31,7 @@ function runGate(opts: { forceFresh: boolean }): {
   };
   stub("osv-scanner", '[ "$1" = "--version" ] && { echo "osv-scanner 9.9.9"; exit 0; }\necho "No issues found"\nexit 0');
   stub("gitleaks", "exit 0");
+  for (const [name, body] of Object.entries(opts.stub ?? {})) stub(name, body);
 
   try {
     const sentinel = { osvLockHash: "stale", osvCheckedAt: 111 };
@@ -35,15 +41,20 @@ function runGate(opts: { forceFresh: boolean }): {
       ...process.env,
       PATH: `${binDir}:${process.env.PATH ?? ""}`,
       PEW_G2_CACHE_FILE: cacheFile,
+      ...opts.env,
     };
     const result = spawnSync("bun", ["scripts/run-security.ts"], {
       cwd: repoRoot,
       env: opts.forceFresh ? { ...env, PEW_G2_NO_CACHE: "1" } : env,
       encoding: "utf-8",
+      // The gate bounds its own scanners; this is the test's own guard
+      // against a gate that regresses to hanging.
+      timeout: 30_000,
     });
 
     return {
       status: result.status,
+      output: `${result.stdout ?? ""}${result.stderr ?? ""}`,
       cache: JSON.parse(readFileSync(cacheFile, "utf-8")) as Record<string, unknown>,
     };
   } finally {
@@ -68,5 +79,19 @@ describe("G2 security gate cache", () => {
     expect(status).toBe(0);
     expect(cache.osvCheckedAt).not.toBe(111);
     expect(cache.osvLockHash).not.toBe("stale");
+  });
+});
+
+describe("G2 security gate bounds", () => {
+  it("fails instead of hanging on a scanner that never exits", () => {
+    // osv-scanner looks up the network; a stalled lookup used to hang the
+    // pre-push hook forever because the child had no timeout.
+    const { status, output } = runGate({
+      forceFresh: true,
+      stub: { "osv-scanner": '[ "$1" = "--version" ] && { echo "osv-scanner 9.9.9"; exit 0; }\nexec sleep 30' },
+      env: { PEW_G2_SCAN_TIMEOUT_MS: "500" },
+    });
+    expect(status, output).not.toBe(0);
+    expect(output).toContain("timed out");
   });
 });

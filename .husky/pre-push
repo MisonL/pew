@@ -14,6 +14,12 @@
 
 set -e
 
+# git hands the pushed refs over on stdin. Forward them so the secret scan
+# covers exactly what this push publishes — scanning only `@{u}..HEAD` sent
+# a pushed-but-not-checked-out branch to the remote with no scan at all.
+PEW_G2_PUSH_REFS=$(cat)
+export PEW_G2_PUSH_REFS
+
 bun --no-env-file -e 'import { assertNoLocalEnv } from "./scripts/e2e-utils.ts"; assertNoLocalEnv();'
 
 G2_OUT=$(mktemp)
