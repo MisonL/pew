@@ -6,6 +6,7 @@
 
 import type { D1Database } from "@cloudflare/workers-types";
 import { clampedLimit, clampedOffset } from "./pagination";
+import { isNonEmptyString } from "./filters";
 import { isValidUserId } from "./sessions";
 
 // ---------------------------------------------------------------------------
@@ -96,7 +97,7 @@ async function handleGetInviteCode(
   req: GetInviteCodeRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.code) {
+  if (!isNonEmptyString(req.code)) {
     return Response.json({ error: "code is required" }, { status: 400 });
   }
 
@@ -117,7 +118,7 @@ async function handleCheckInviteCode(
   req: CheckInviteCodeRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.code) {
+  if (!isNonEmptyString(req.code)) {
     return Response.json({ error: "code is required" }, { status: 400 });
   }
 
@@ -194,7 +195,7 @@ async function handleGetCode(
   req: GetCodeRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.code) {
+  if (!isNonEmptyString(req.code)) {
     return Response.json({ error: "code is required" }, { status: 400 });
   }
 

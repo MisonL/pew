@@ -66,9 +66,10 @@ describe("remaining read RPCs", () => {
     const res = await handleAdminRpc({ method: "admin.getUsageComparison", userIds: ["u1"], fromDate: "2026-01-01", toDate: "2026-02-01" } as AdminRpcRequest, mock.db);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ result: [] });
-    // Bare day bounds are canonicalized before binding: compared as text the
-    // upper bound excluded that whole day.
-    expect(mock.bind).toHaveBeenCalledWith("0", "u1", "2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z");
+    // Bare day bounds are canonicalized before binding, and the upper bound
+    // is the NEXT midnight: binding the bare day's own midnight excluded
+    // that whole day from the exclusive `<` comparison.
+    expect(mock.bind).toHaveBeenCalledWith("0", "u1", "2026-01-01T00:00:00.000Z", "2026-02-02T00:00:00.000Z");
   });
 
   it.each([

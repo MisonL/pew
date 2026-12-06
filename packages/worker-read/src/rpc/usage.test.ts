@@ -66,7 +66,7 @@ describe("usage RPC handlers", () => {
       expect(body).toEqual({ result: mockRecords });
     });
 
-    it("canonicalizes bare day bounds before binding them", async () => {
+    it("binds bare day bounds with the upper bound at the next midnight", async () => {
       db.all.mockResolvedValue({ results: [] });
       const request: GetUsageRequest = {
         method: "usage.get",
@@ -77,8 +77,10 @@ describe("usage RPC handlers", () => {
 
       await handleUsageRpc(request, db);
 
+      // The lower bound is the bare day's own midnight; the upper bound is
+      // the NEXT midnight so the last day stays included in `hour_start < ?`.
       expect(db.bind).toHaveBeenCalledWith(
-        "u1", "2026-04-01T00:00:00.000Z", "2026-04-02T00:00:00.000Z",
+        "u1", "2026-04-01T00:00:00.000Z", "2026-04-03T00:00:00.000Z",
       );
     });
 

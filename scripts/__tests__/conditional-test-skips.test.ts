@@ -70,4 +70,22 @@ describe("conditional test skip scanner", () => {
     );
     expect(v).toHaveLength(0);
   });
+
+  it("flags a modifier destructured off a test root", () => {
+    // `const { skipIf } = it; skipIf(true)(...)` is a legal vitest call and
+    // Biome does not cover it either — the exact form this gate exists for.
+    const v = scan('import { it } from "vitest";\nconst { skipIf } = it;\nskipIf(!ok)("x", () => {});');
+    expect(v).toHaveLength(1);
+    expect(v[0]!.snippet).toContain("skipIf");
+  });
+
+  it("flags a destructured modifier through a namespace member and a rename", () => {
+    const v = scan('import * as vt from "vitest";\nconst { runIf: run } = vt.test;\nrun(ok)("x", () => {});');
+    expect(v).toHaveLength(1);
+  });
+
+  it("does not flag a destructured property of a non-test object", () => {
+    const v = scan('const { skipIf } = { skipIf: () => {} };\nskipIf(true)("x", () => {});');
+    expect(v).toHaveLength(0);
+  });
 });

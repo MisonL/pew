@@ -41,6 +41,39 @@ export function normalizeWindowDate(value: unknown): string | null {
   return windowDateInstant(value);
 }
 
+/**
+ * Normalize an upper window bound. A bare day means "through the end of
+ * that day": binding its own midnight into `hour_start < ?` excluded the
+ * whole day — the silent drop the header above describes. Full timestamps
+ * pass through unchanged.
+ */
+export function normalizeWindowDateUpper(value: unknown): string | null {
+  if (typeof value === "string" && BARE_DATE_RE.test(value)) {
+    const lower = windowDateInstant(value);
+    if (lower === null) return null;
+    return new Date(Date.parse(lower) + 86_400_000).toISOString();
+  }
+  return windowDateInstant(value);
+}
+
+/**
+ * An inverted window (from > to) is the caller's input error: the SQL
+ * matches nothing and the 200-empty body is indistinguishable from a
+ * genuinely empty account. The web routes check this before calling, but
+ * the RPC is a second entry point and must not depend on every caller
+ * getting it right.
+ */
+export function isInvertedWindow(fromIso: string, toIso: string): boolean {
+  return Date.parse(fromIso) > Date.parse(toIso);
+}
+
+const GRANULARITIES = new Set(["day", "half-hour"]);
+
+/** Only the declared aggregation granularities; anything else is a 400. */
+export function isValidGranularity(value: unknown): value is "day" | "half-hour" {
+  return typeof value === "string" && GRANULARITIES.has(value);
+}
+
 function windowDateInstant(value: unknown): string | null {
   if (typeof value !== "string") return null;
   if (isValidISODate(value)) return new Date(value).toISOString();
@@ -65,4 +98,13 @@ function windowDateInstant(value: unknown): string | null {
 export function isValidOptionalFilter(value: unknown): value is string | undefined {
   return value === undefined || value === null || value === "" ||
     (typeof value === "string" && value.length <= MAX_STRING_LENGTH);
+}
+
+/**
+ * A required string parameter that is bound straight into SQL. A truthiness
+ * check only rules out falsy values: a number or object passed it, reached
+ * D1's bind, and answered 500 for what is the caller's input error.
+ */
+export function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
 }

@@ -41,6 +41,12 @@ export default defineConfig({
       // wall-clock by avoiding the legacy source-map-based remap path.
       experimentalAstAwareRemapping: true,
       reporter: ["text", "html", "json-summary"],
+      // deploy/selfhost/**/*.ts is measured but deliberately NOT part of the
+      // threshold: its runners and adapters sit at 77.6 / 69.9 / 75.9 / 77.8
+      // (measured 2026-12-06, round 70) and pulling them under the 95 gate
+      // would require a dedicated test push. They still run through the
+      // ordinary unit suite (deploy/**/*.test.ts is collected); closing the
+      // gap is recorded work, not a silent exclusion.
       include: ["packages/*/src/**/*.ts"],
       exclude: [
         "**/*.test.ts",
@@ -52,9 +58,19 @@ export default defineConfig({
         // runtime logic.
         "packages/core/src/index.ts",
         "packages/cli/src/index.ts",
-        "**/bin.ts",
-        "**/cli.ts",
-        "**/types.ts",
+        // The CLI wire-up — command registration and main() assembly, not a
+        // barrel. It is exercised by cli.test.ts / cli-entry.test.ts but not
+        // counted here; the command implementations themselves stay in
+        // coverage. Listed explicitly (a `**/cli.ts` glob used to match this
+        // 1000+-line file under a comment claiming it was a re-export).
+        "packages/cli/src/cli.ts",
+        "packages/cli/src/bin.ts",
+        // Pure type-definition files, listed explicitly so a runtime
+        // constant in some future types.ts is not silently exempted:
+        // packages/core/src/types.ts stays IN coverage because it exports
+        // ACCOUNTING_SCHEMA_VERSION.
+        "packages/cli/src/drivers/types.ts",
+        "packages/worker-read/src/sync/types.ts",
         // Pure type-definition siblings extracted from large RPC handler files
         // (e.g. users-types.ts). They contain only `interface`
         // and `type` declarations — no runtime code — and show as 0% in the

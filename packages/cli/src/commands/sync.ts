@@ -1376,7 +1376,11 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         knownFilePaths: cursors.knownFilePaths,
         updatedAt: null,
       });
-      return executeSyncInternal(opts);
+      // The cleared cursors make this rescan the replay the carried rows
+      // were owed: a file that still fails here must open the deferral
+      // window (see the parseFailedPaths merge), exactly as the file-replay
+      // and DB-cursor-lost restarts do.
+      return executeSyncInternal({ ...opts, replayRestart: true });
     }
 
     // Write cursor back to the correct field
@@ -1757,7 +1761,10 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   // Gated on carried rows actually existing: when the scan carried nothing
   // (the `2296daab` first-sync case, PR #152's spurious-rescan loop), the
   // queue holds no row of its own for the failed file, and its later
-  // successful read as a genuinely new file is the correct SUM.
+  // successful read as a genuinely new file is the correct SUM. The gate is
+  // conservative across sources — any carried rows mark every failed path,
+  // including a file whose own source carried nothing; over-marking costs
+  // one extra full rescan, while under-marking would SUM-inflate.
   if (initialCursorEmpty && carriedRecords.length > 0 && parseFailedPaths.size > 0) {
     // Only a full pass that FOLLOWED a replay opens the deferral window: it
     // already paid the clear-and-rescan for these files. An initial full

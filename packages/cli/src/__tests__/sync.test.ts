@@ -4228,6 +4228,60 @@ describe("executeSync", () => {
     expect(r2.totalDeltas).toBeGreaterThanOrEqual(1);
   });
 
+  it("opens the replay deferral window for files it could not re-read after a DB inode rescan", async () => {
+    // The inode-mismatch restart IS a replay: the cursors were cleared and the
+    // run repays the full scan. A file that fails to parse during that rescan
+    // keeps its carried queue rows, so the deferral window must be written
+    // exactly as it is on the file-replay and DB-cursor-lost restarts —
+    // otherwise the next incremental run pays one more full rescan before the
+    // repeat-skip logic engages.
+    const rows = [
+      { id: "ses-inode-d1", model: "claude-sonnet-4", input_tokens: 500, output_tokens: 80, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, started_at: hermesTestStartedAt },
+    ];
+    const claudeDir = join(dataDir, ".claude", "projects", "proj-inode-defer");
+    await mkdir(claudeDir, { recursive: true });
+    const claudeFile = join(claudeDir, "session.jsonl");
+    await writeFile(claudeFile, `${claudeLine("2026-03-09T10:00:00.000Z", 1000, 100)}\n`);
+
+    const dbDir = join(dataDir, "hermes");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "state.db");
+    await writeFile(dbPath, "dummy");
+
+    const r1 = await executeSync({
+      stateDir,
+      claudeDir: join(dataDir, ".claude"),
+      hermesDbPath: dbPath,
+      openHermesDb: mockOpenHermesDb(rows),
+    });
+    expect(r1.totalDeltas).toBeGreaterThanOrEqual(1);
+
+    // Hide the claude file so the inode-triggered rescan cannot re-read it,
+    // then force the Hermes inode mismatch.
+    const { CursorStore } = await import("../storage/cursor-store.js");
+    await chmod(claudeFile, 0o000);
+    try {
+      const cursorStore = new CursorStore(stateDir);
+      const cursors = await cursorStore.load();
+      const hermesCursors = (cursors as Record<string, unknown>).hermesSqlite as Record<string, Record<string, unknown>>;
+      hermesCursors.default!.inode = 999999;
+      await cursorStore.save(cursors);
+
+      await executeSync({
+        stateDir,
+        claudeDir: join(dataDir, ".claude"),
+        hermesDbPath: dbPath,
+        openHermesDb: mockOpenHermesDb(rows),
+      });
+    } finally {
+      await chmod(claudeFile, 0o755);
+    }
+
+    const after = await new CursorStore(stateDir).load();
+    const deferred = (after as { replayDeferred?: Record<string, { fingerprint: string; at: number }> }).replayDeferred;
+    expect(deferred?.[claudeFile]).toBeDefined();
+  });
+
   it("should detect file cursor loss and trigger replay with progress events", async () => {
     // Setup two sources
     const claudeDir = join(dataDir, ".claude", "projects", "proj-file-loss");

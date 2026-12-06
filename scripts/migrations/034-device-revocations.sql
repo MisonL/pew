@@ -10,6 +10,14 @@
 -- register a device whenever token/evidence/accounting rows arrive for it,
 -- and silently discard new rows for a revoked device (historical totals are
 -- kept, only new uploads are ignored).
+--
+-- Determinism note: unlike 030 (which removed randomblob from trigger bodies
+-- because rqlite applies every statement on every replica), the trigger
+-- bodies and column defaults here keep datetime('now'), which each replica
+-- evaluates for itself. These timestamps are display-only — no read decision
+-- compares or orders by them — so a ~1s drift across replicas is accepted;
+-- deploy/selfhost/deterministic-revision.test.ts exempts this file with
+-- this reason recorded in the exemption table.
 
 CREATE TABLE IF NOT EXISTS device_records (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

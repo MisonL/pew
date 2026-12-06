@@ -6,6 +6,7 @@
 
 import type { D1Database } from "@cloudflare/workers-types";
 import { isValidUserId } from "./sessions";
+import { isNonEmptyString } from "./filters";
 
 // ---------------------------------------------------------------------------
 // Response Types
@@ -59,7 +60,7 @@ async function handleGetAppSetting(
   req: GetAppSettingRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.key) {
+  if (!isNonEmptyString(req.key)) {
     return Response.json({ error: "key is required" }, { status: 400 });
   }
 
@@ -83,7 +84,7 @@ async function handleGetUserSetting(
   req: GetUserSettingRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!isValidUserId(req.userId) || !req.key) {
+  if (!isValidUserId(req.userId) || !isNonEmptyString(req.key)) {
     return Response.json(
       { error: "userId and key are required" },
       { status: 400 }

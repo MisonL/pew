@@ -118,8 +118,11 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
     );
   }
 
-  // Error
-  if (error && !loading) {
+  // Error — only a failed load with no profile yet is a full-page error. A
+  // failed background revalidation keeps the last good profile rendering
+  // (the same rule as failedToLoad); the banner below says the refresh
+  // failed without hiding content the reader already has.
+  if (error && !loading && !user) {
     return (
       <div className="relative flex min-h-screen flex-col bg-background">
         <TopRightIcons />
@@ -151,6 +154,9 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
         <PewPageHeader />
 
         <main className="flex-1 py-4 space-y-4 md:space-y-6">
+          {error && user && (
+            <Banner variant="error" description={`Could not refresh the profile: ${error}`} />
+          )}
           {/* Profile header */}
           {loading && !user ? (
             <div className="flex items-center gap-4">

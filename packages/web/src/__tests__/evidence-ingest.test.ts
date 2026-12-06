@@ -60,4 +60,29 @@ describe("evidence web ingest boundary", () => {
       expect(log.mock.calls.flat().map(String).join(" ")).not.toContain("PRIVATE_FIXTURE_BODY");
     }
   });
+
+  it("sheds uploads beyond the concurrency bound instead of buffering them", async () => {
+    // The per-minute rate limit bounds calls, not bodies in flight: a valid
+    // key used to be able to stack hundreds of 1 MiB buffered requests on a
+    // single-instance deployment. The sibling ingest routes cap concurrency;
+    // evidence must shed with 503 once the cap is held.
+    const releases: Array<() => void> = [];
+    fetch.mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          releases.push(() => resolve(new Response("{}", { status: 200 })));
+        }),
+    );
+    const held = Array.from({ length: 8 }, () => POST(request()));
+    // Let the held requests pass auth and park on the mock worker response.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const shedOrHang = await Promise.race([
+      POST(request()),
+      new Promise<"hang">((resolve) => setTimeout(() => resolve("hang"), 1000)),
+    ]);
+    expect(shedOrHang).not.toBe("hang");
+    expect((shedOrHang as Response).status).toBe(503);
+    for (const release of releases) release();
+    await Promise.all(held);
+  });
 });

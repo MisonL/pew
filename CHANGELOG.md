@@ -3,6 +3,50 @@
 ## Unreleased
 
 ### Fixed
+- Round 70 fixes:
+  - The G2 secret scan now covers exactly what a push publishes: the
+    pre-push hook forwards git's ref lines and gitleaks scans one
+    `remote..local` range per ref (new refs from the default base,
+    deletions skipped) instead of only `@{u}..HEAD`, which never looked
+    at a pushed-but-not-checked-out branch (or `--all`). Scanner
+    children gained a timeout — a stalled OSV lookup hung the push —
+    and tool detection probes `--version` instead of `command -v` in a
+    shell (Windows has no `command`).
+  - The RPC boundary rejects caller input errors instead of answering
+    200: inverted date windows (usage, sessions, admin comparison),
+    unknown granularity values (usage.get, usage.getDeviceTimeline) and
+    non-string required parameters across users/teams/organizations/
+    devices/auth/settings/admin. A bare `toDate` now covers through the
+    end of its day instead of silently excluding it.
+  - Both AST gates close their remaining blind spots: destructured
+    `skipIf`/`runIf` aliases, and `Reflect["deleteProperty"]`,
+    parenthesized Reflect callees and `as`-asserted computed deletes.
+    Both gates gained their first unit tests.
+  - The public profile and team detail pages keep their content (and
+    in-progress inline edits) when a background revalidation fails;
+    only a failed load with nothing cached is a full-page error.
+  - The evidence ingest route sheds uploads beyond 8 concurrent like
+    its sibling routes; a valid key could otherwise stack hundreds of
+    buffered 1 MiB bodies on a single-instance deployment.
+  - `upgrade.sh --help` and the README state the real rollback
+    behaviour (tag the running containers' images, not the mutable
+    `:local` names) and require `COMPOSE_FILE` to be pinned in `.env`
+    for caddy/proxy overlay deployments — a plain upgrade silently
+    fell back to the base compose file, republishing 7020 on 0.0.0.0
+    while the health and provenance checks still passed.
+  - The coverage configuration now says what it measures: the CLI
+    wire-up (cli.ts/bin.ts) is excluded by explicit path instead of
+    hiding behind a "barrel-only" glob comment, `packages/core/src/
+    types.ts` is measured (it exports `ACCOUNTING_SCHEMA_VERSION`),
+    and deploy/selfhost's gap to the threshold is recorded rather than
+    presented as covered.
+  - The DB inode rescan marks itself as a replay restart, so a file it
+    cannot re-read opens the deferral window instead of paying one more
+    full rescan on the next incremental run (no data was lost or
+    doubled either way).
+  - The static gate's background compilers are killed when the gate is
+    interrupted; the timeout probe used to leak tsc processes.
+  - CI's workflow lint covers `admission-primitive.yml` too.
 - Round 69 fixes:
   - A replay restart no longer drops the knownFilePaths memory along with
     the cursors: a file source that could not be examined during the rescan
