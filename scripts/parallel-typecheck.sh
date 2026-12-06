@@ -7,6 +7,18 @@ set -e
 PIDS=()
 RESULTS=()
 
+# An interrupted gate must not leave the background compilers running: the
+# l1-gate-selftest timeout probe kills the hook shell mid-run, and orphaned
+# tsc processes kept writing into a snapshot that was being deleted.
+cleanup() {
+  trap - INT TERM
+  for PID in "${PIDS[@]}"; do
+    kill "$PID" 2>/dev/null || :
+  done
+  exit 130
+}
+trap cleanup INT TERM
+
 # Start all tsc processes in background
 tsc --noEmit -p packages/core/tsconfig.json &
 PIDS+=($!)

@@ -40,7 +40,7 @@ jobs:
       build: true
       build-command: bun run build
       workflow-lint: true
-      workflow-lint-files: .github/workflows/ci.yml .github/workflows/release.yml
+      workflow-lint-files: .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/admission-primitive.yml
       workflow-lint-required-workflow: nocoo/base-ci/.github/workflows/deploy-docker.yml
       workflow-lint-yamllint: true
       l2: true
