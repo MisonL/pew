@@ -51,7 +51,12 @@ interface OxcNode {
  * not test namespaces — `import * as utils from "./utils"` followed by
  * `utils.test.skipIf(...)` is not a vitest call.
  */
-function collectLocalRoots(node: OxcNode | null | undefined, roots: Set<string>, namespaces: Set<string>): void {
+function collectLocalRoots(
+  node: OxcNode | null | undefined,
+  roots: Set<string>,
+  namespaces: Set<string>,
+  modifiers: Set<string>,
+): void {
   if (!node || typeof node !== "object") return;
   if (node.type === "ImportDeclaration" && Array.isArray(node.specifiers)) {
     const fromVitest = node.source?.value === "vitest" || node.source?.value === "bun:test";
@@ -80,14 +85,42 @@ function collectLocalRoots(node: OxcNode | null | undefined, roots: Set<string>,
         roots.add(local);
       }
     }
+    // `const { skipIf } = it` / `const { runIf: run } = vt.test` — the
+    // destructured modifier is called bare (`skipIf(cond)(...)`), a legal
+    // vitest shape that Biome's noSkippedTests does not cover either.
+    const pattern = node.id as OxcNode | undefined;
+    if (pattern?.type === "ObjectPattern" && Array.isArray(pattern.properties) && init) {
+      const sourceIsRoot =
+        (init.type === "Identifier" && roots.has(init.name ?? "")) ||
+        (init.type === "MemberExpression" &&
+          TEST_ROOTS.has(propertyName(init) ?? "") &&
+          init.object?.type === "Identifier" &&
+          namespaces.has(init.object.name ?? ""));
+      if (sourceIsRoot) {
+        for (const prop of pattern.properties) {
+          if (prop?.type !== "Property") continue;
+          const key = prop.key as OxcNode | undefined;
+          const keyName =
+            key?.type === "Identifier" ? key.name :
+            key?.type === "Literal" && typeof key.value === "string" ? key.value :
+            null;
+          const value = prop.value as OxcNode | undefined;
+          const boundName =
+            value?.type === "Identifier" ? value.name :
+            value?.type === "AssignmentPattern" ? (value.left as OxcNode | undefined)?.name :
+            null;
+          if (keyName && boundName && CONDITIONAL_MODIFIERS.has(keyName)) modifiers.add(boundName);
+        }
+      }
+    }
   }
   for (const key in node) {
     if (key === "loc" || key === "start" || key === "end" || key === "type") continue;
     const value = (node as Record<string, unknown>)[key];
     if (Array.isArray(value)) {
-      for (const item of value) collectLocalRoots(item as OxcNode, roots, namespaces);
+      for (const item of value) collectLocalRoots(item as OxcNode, roots, namespaces, modifiers);
     } else if (value && typeof value === "object" && "type" in (value as object)) {
-      collectLocalRoots(value as OxcNode, roots, namespaces);
+      collectLocalRoots(value as OxcNode, roots, namespaces, modifiers);
     }
   }
 }
@@ -139,7 +172,17 @@ function propertyName(node: OxcNode): string | null {
 }
 
 /** Returns the flagged modifier name when `node` is `it.skipIf`-shaped. */
-function conditionalModifier(node: OxcNode | undefined, roots: Set<string>, namespaces: Set<string>): string | null {
+function conditionalModifier(
+  node: OxcNode | undefined,
+  roots: Set<string>,
+  namespaces: Set<string>,
+  modifiers: Set<string>,
+): string | null {
+  // A destructured modifier called bare: `skipIf(cond)("x", ...)`.
+  if (node?.type === "Identifier") {
+    const name = node.name ?? "";
+    return modifiers.has(name) ? name : null;
+  }
   if (node?.type !== "MemberExpression") return null;
   const name = propertyName(node);
   if (name === null || !CONDITIONAL_MODIFIERS.has(name)) return null;
@@ -171,11 +214,12 @@ function collect(
   src: string,
   roots: Set<string>,
   namespaces: Set<string>,
+  modifiers: Set<string>,
   out: Violation[],
 ): void {
   if (!node || typeof node !== "object") return;
   if (node.type === "CallExpression") {
-    const modifier = conditionalModifier(node.callee, roots, namespaces);
+    const modifier = conditionalModifier(node.callee, roots, namespaces, modifiers);
     if (modifier) {
       const startPos = node.start ?? 0;
       const line = node.loc?.start.line ?? posToLine(src, startPos);
@@ -192,9 +236,9 @@ function collect(
     if (key === "loc" || key === "start" || key === "end" || key === "type") continue;
     const value = (node as Record<string, unknown>)[key];
     if (Array.isArray(value)) {
-      for (const item of value) collect(item as OxcNode, src, roots, namespaces, out);
+      for (const item of value) collect(item as OxcNode, src, roots, namespaces, modifiers, out);
     } else if (value && typeof value === "object" && "type" in (value as object)) {
-      collect(value as OxcNode, src, roots, namespaces, out);
+      collect(value as OxcNode, src, roots, namespaces, modifiers, out);
     }
   }
 }
@@ -207,10 +251,11 @@ export function scanSource(filePath: string, src: string): Violation[] {
   }
   const roots = new Set(TEST_ROOTS);
   const namespaces = new Set<string>();
+  const modifiers = new Set<string>();
   // Two passes so a variable alias of an alias (`const t2 = t`) resolves.
-  collectLocalRoots(r.program as unknown as OxcNode, roots, namespaces);
-  collectLocalRoots(r.program as unknown as OxcNode, roots, namespaces);
+  collectLocalRoots(r.program as unknown as OxcNode, roots, namespaces, modifiers);
+  collectLocalRoots(r.program as unknown as OxcNode, roots, namespaces, modifiers);
   const out: Violation[] = [];
-  collect(r.program as unknown as OxcNode, src, roots, namespaces, out);
+  collect(r.program as unknown as OxcNode, src, roots, namespaces, modifiers, out);
   return out.sort((a, b) => a.line - b.line || a.col - b.col);
 }

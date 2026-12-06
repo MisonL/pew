@@ -24,12 +24,16 @@
  */
 
 import { readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseSync } from "oxc-parser";
 
 import { walkSourceFiles } from "./lib/source-walk";
 
-const REPO_ROOT = join(import.meta.dir, "..");
+// Bun provides import.meta.dir; vitest's module runner does not, and the
+// unit tests import scanSource from here.
+const HERE = (import.meta as { dir?: string }).dir ?? dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(HERE, "..");
 
 // Whole-repo scan; the linter that used to run this gate (eslint strict)
 // ran against everything, so we mirror that scope. Sub-tree excludes are
@@ -82,7 +86,12 @@ function isDynamicComputedTail(expr: OxcNode | undefined): boolean {
   while (
     cur.type === "ParenthesizedExpression" ||
     cur.type === "TSNonNullExpression" ||
-    cur.type === "ChainExpression"
+    cur.type === "ChainExpression" ||
+    // `delete (obj[key] as unknown)` — tsc rejects the unary form under
+    // --strict, but scripts/ has no tsc lane, so see through the assertion
+    // rather than trusting a check that does not run here.
+    cur.type === "TSAsExpression" ||
+    cur.type === "TSSatisfiesExpression"
   ) {
     cur = cur.expression as OxcNode;
   }
@@ -96,6 +105,31 @@ function isDynamicComputedTail(expr: OxcNode | undefined): boolean {
     if (Array.isArray(q.expressions) && q.expressions.length === 0) return false;
   }
   return true;
+}
+
+/** Strip wrappers that do not change what the callee is. */
+function unwrapCallee(node: OxcNode | undefined): OxcNode | undefined {
+  let cur = node;
+  while (
+    cur &&
+    (cur.type === "ParenthesizedExpression" ||
+      cur.type === "ChainExpression" ||
+      cur.type === "TSNonNullExpression" ||
+      cur.type === "TSInstantiationExpression")
+  ) {
+    cur = cur.expression as OxcNode | undefined;
+  }
+  return cur;
+}
+
+/** The static name `Reflect.deleteProperty` may be spelled with. */
+function memberNameOf(node: OxcNode | undefined): string | null {
+  if (!node) return null;
+  if (node.type === "Identifier") return node.name ?? null;
+  // `Reflect["deleteProperty"]` is legal TypeScript and Biome-invisible.
+  if (node.type === "Literal" && typeof node.value === "string") return node.value;
+  if (node.type === "StringLiteral" && typeof node.value === "string") return node.value;
+  return null;
 }
 
 // The key argument of Reflect.deleteProperty: a static literal is equivalent
@@ -156,15 +190,16 @@ function collect(
     }
   }
   // Reflect.deleteProperty(obj, key) is the standard equivalent of a dynamic
-  // delete and must not slip past the gate.
+  // delete and must not slip past the gate — including the parenthesized
+  // callee and the computed-literal property spelling, both of which are
+  // legal TypeScript that Biome does not look at.
   if (node.type === "CallExpression") {
-    const callee = node.callee as OxcNode | undefined;
+    const callee = unwrapCallee(node.callee as OxcNode | undefined);
     if (
       callee?.type === "MemberExpression" &&
       callee.object?.type === "Identifier" &&
       callee.object.name === "Reflect" &&
-      callee.property?.type === "Identifier" &&
-      callee.property.name === "deleteProperty" &&
+      memberNameOf(callee.property) === "deleteProperty" &&
       Array.isArray(node.arguments) &&
       node.arguments.length >= 2 &&
       isDynamicKeyArgument(node.arguments[1])
@@ -183,6 +218,17 @@ function collect(
   }
 }
 
+/** Scan one file's source; throws when the source does not parse. */
+export function scanSource(filePath: string, src: string): Violation[] {
+  const r = parseSync(filePath, src);
+  if (r.errors.length > 0) {
+    throw new Error(r.errors.map((e) => e.message).join("; "));
+  }
+  const out: Violation[] = [];
+  collect(r.program as unknown as OxcNode, filePath, src, out);
+  return out.sort((a, b) => a.line - b.line || a.col - b.col);
+}
+
 async function main(): Promise<void> {
   const violations: Violation[] = [];
   let scannedCount = 0;
@@ -191,14 +237,12 @@ async function main(): Promise<void> {
     scannedCount++;
     const src = readFileSync(full, "utf-8");
     const repoRel = relative(REPO_ROOT, full);
-    const r = parseSync(full, src);
-    if (r.errors.length > 0) {
-      for (const err of r.errors) {
-        console.error(`✗ parse error ${repoRel}: ${err.message}`);
-      }
+    try {
+      violations.push(...scanSource(repoRel, src));
+    } catch (e) {
+      console.error(`✗ parse error ${repoRel}: ${e instanceof Error ? e.message : String(e)}`);
       process.exit(1);
     }
-    collect(r.program as unknown as OxcNode, repoRel, src, violations);
   }
 
   if (scannedCount === 0) {
@@ -231,4 +275,4 @@ async function main(): Promise<void> {
   process.exit(1);
 }
 
-void main();
+if (import.meta.main) void main();
