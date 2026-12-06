@@ -14,13 +14,12 @@
  * - All valid JSON lines                             → totalMessages
  */
 
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { createInterface } from "node:readline";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import type { SessionSnapshot, Source } from "@pew/core";
 import { hashProjectRef } from "../utils/hash-project-ref.js";
+import { forEachJsonlLine } from "../utils/jsonl-scan.js";
 import {
   durationSeconds,
   type InstantBounds,
@@ -47,23 +46,23 @@ export async function collectCodexSessions(
   let totalMessages = 0;
   const timestamps: InstantBounds = { min: null, max: null };
 
-  const stream = createReadStream(filePath, { encoding: "utf8" });
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
-
-  try {
-    for await (const line of rl) {
-      if (!line) continue;
+  await forEachJsonlLine({
+    filePath,
+    start: 0,
+    end: st.size,
+    onLine: (lineBytes) => {
+      if (lineBytes.length === 0) return;
 
       let obj: Record<string, unknown>;
       try {
-        obj = JSON.parse(line);
+        obj = JSON.parse(lineBytes.toString("utf8"));
       } catch {
-        continue;
+        return;
       }
 
       // JSON.parse("null") succeeds; a literal null line would otherwise throw
       // on the property reads below, outside this catch.
-      if (obj === null || typeof obj !== "object") continue;
+      if (obj === null || typeof obj !== "object") return;
 
       totalMessages++;
 
@@ -90,16 +89,14 @@ export async function collectCodexSessions(
         if (typeof payload.model === "string" && payload.model.trim()) {
           lastModel = payload.model.trim();
         }
-        continue;
-      }
+        return;      }
 
       // Track model from turn_context (overrides session_meta)
       if (type === "turn_context" && payload) {
         if (typeof payload.model === "string" && payload.model.trim()) {
           lastModel = payload.model.trim();
         }
-        continue;
-      }
+        return;      }
 
       // Count user/assistant messages from response_item
       if (type === "response_item" && payload) {
@@ -111,11 +108,8 @@ export async function collectCodexSessions(
           assistantMessages++;
         }
       }
-    }
-  } finally {
-    rl.close();
-    stream.destroy();
-  }
+    },
+  });
 
   // No valid timestamps → can't produce a snapshot
   if (!timestamps.min) return [];

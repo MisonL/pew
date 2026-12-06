@@ -5,11 +5,10 @@
  * Groups lines by sessionId, counts message types, computes duration.
  */
 
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { createInterface } from "node:readline";
 import type { SessionSnapshot, Source } from "@pew/core";
 import { hashProjectRef } from "../utils/hash-project-ref.js";
+import { forEachJsonlLine } from "../utils/jsonl-scan.js";
 import {
   durationSeconds,
   type InstantBounds,
@@ -63,25 +62,25 @@ export async function collectClaudeSessions(
 
   const sessions = new Map<string, SessionAccum>();
 
-  const stream = createReadStream(filePath, { encoding: "utf8" });
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
-
-  try {
-    for await (const line of rl) {
-      if (!line) continue;
+  await forEachJsonlLine({
+    filePath,
+    start: 0,
+    end: st.size,
+    onLine: (lineBytes) => {
+      if (lineBytes.length === 0) return;
 
       let obj: Record<string, unknown>;
       try {
-        obj = JSON.parse(line);
+        obj = JSON.parse(lineBytes.toString("utf8"));
       } catch {
-        continue;
+        return;
       }
       // JSON.parse("null") succeeds; a literal null line would otherwise throw
       // on the property reads below, outside this catch.
-      if (obj === null || typeof obj !== "object") continue;
+      if (obj === null || typeof obj !== "object") return;
 
       const sessionId = typeof obj.sessionId === "string" ? obj.sessionId : null;
-      if (!sessionId) continue;
+      if (!sessionId) return;
 
       const timestamp = typeof obj.timestamp === "string" ? obj.timestamp : null;
       const type = typeof obj.type === "string" ? obj.type : null;
@@ -124,11 +123,8 @@ export async function collectClaudeSessions(
       if (model) {
         accum.lastModel = model;
       }
-    }
-  } finally {
-    rl.close();
-    stream.destroy();
-  }
+    },
+  });
 
   // Convert accumulators to snapshots
   const projectRef = extractProjectRef(filePath);

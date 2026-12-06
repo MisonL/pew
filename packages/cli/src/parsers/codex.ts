@@ -11,12 +11,11 @@
  * Model is tracked from `turn_context.payload.model` or `session_meta.payload.model`.
  */
 
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { createInterface } from "node:readline";
 import type { Source, TokenDelta } from "@pew/core";
 import type { ParsedDelta } from "./claude.js";
 import { jsonlCompleteBound } from "../utils/jsonl-offset.js";
+import { forEachJsonlLine } from "../utils/jsonl-scan.js";
 import { isAllZero, toNonNegInt } from "../utils/token-delta.js";
 import { accountingLabel, inclusiveAccounting, type AccountingContext } from "../utils/accounting.js";
 
@@ -180,27 +179,24 @@ export async function parseCodexFile(opts: {
     };
   }
 
-  const stream = createReadStream(filePath, {
-    encoding: "utf8",
+  await forEachJsonlLine({
+    filePath,
     start: startOffset,
-    end: endOffset - 1,
-  });
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
-
-  try {
-    for await (const line of rl) {
-      if (!line) continue;
-
+    end: endOffset,
+    // Only these three record types are consumed below; everything else in a
+    // rollout (session items, response bodies) accounts for ~94% of the bytes
+    // in real logs and is skipped on raw bytes without decoding.
+    fastPath: ["token_count", "session_meta", "turn_context"],
+    onLine: (lineBytes) => {
       let obj: Record<string, unknown>;
       try {
-        obj = JSON.parse(line);
+        obj = JSON.parse(lineBytes.toString("utf8"));
       } catch {
-        continue;
+        return;
       }
       // JSON.parse("null") succeeds; a literal null line would otherwise throw
       // on the property reads below, outside this catch.
-      if (obj === null || typeof obj !== "object") continue;
-
+      if (obj === null || typeof obj !== "object") return;
       const type = typeof obj.type === "string" ? obj.type : null;
       const timestamp = typeof obj.timestamp === "string" ? obj.timestamp : null;
       const payload = obj.payload as Record<string, unknown> | undefined;
@@ -210,8 +206,7 @@ export async function parseCodexFile(opts: {
         accountingContext.provider = accountingLabel(payload.model_provider);
         const model = typeof payload.model === "string" ? payload.model.trim() : null;
         if (model) lastModel = model;
-        continue;
-      }
+        return;      }
 
       // Track model from turn_context (overrides session_meta)
       if (type === "turn_context" && payload) {
@@ -219,8 +214,7 @@ export async function parseCodexFile(opts: {
         if (Object.hasOwn(payload, "model_provider")) accountingContext.provider = accountingLabel(payload.model_provider);
         const model = typeof payload.model === "string" ? payload.model.trim() : null;
         if (model) lastModel = model;
-        continue;
-      }
+        return;      }
 
       // Extract token counts from event_msg with type=token_count
       if (type === "event_msg" && payload?.type === "token_count") {
@@ -231,14 +225,11 @@ export async function parseCodexFile(opts: {
           // stay untouched: processing the row here would change the next
           // diff and silently drop the tokens the old gate preserved.
           if (payload.info && typeof payload.info === "object") skippedNoTimestamp++;
-          continue;
-        }
+          return;        }
         const info = payload.info as Record<string, unknown> | undefined;
-        if (!info) continue;
-
+        if (!info) return;
         const usage = info.total_token_usage as Record<string, unknown> | undefined;
-        if (!usage || typeof usage !== "object") continue;
-
+        if (!usage || typeof usage !== "object") return;
         // Keep raw inclusive totals for cursor resume + diffing
         const currentTotals: TokenDelta = {
           inputTokens: toNonNegInt(usage.input_tokens),
@@ -284,8 +275,7 @@ export async function parseCodexFile(opts: {
 
         // Emit disjoint fields so cost/total never double-count cache/reasoning
         const tokens = normalizeCodexUsage(rawDelta);
-        if (isAllZero(tokens)) continue;
-
+        if (isAllZero(tokens)) return;
         deltas.push({
           source: "codex" as Source,
           model: lastModel || "unknown",
@@ -299,11 +289,8 @@ export async function parseCodexFile(opts: {
             ...accountingContext, rawTotal: lastUsage?.total_tokens, aggregate: !lastUsage, quality: lastUsage ? "reported" : "derived" }) } : {}),
         });
       }
-    }
-  } finally {
-    rl.close();
-    stream.destroy();
-  }
+    },
+  });
 
   return { deltas, endOffset, lastTotals, lastModel, highWaterTotals, usageKeys, skippedNoTimestamp,
     ...(opts.includeAccounting ? { lastAccountingContext: accountingContext } : {}),
