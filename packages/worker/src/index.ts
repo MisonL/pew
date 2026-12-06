@@ -124,6 +124,20 @@ WHERE julianday(excluded.snapshot_at) >= julianday(session_records.snapshot_at)
 // Request envelope validation (userId + records array)
 // ---------------------------------------------------------------------------
 
+/**
+ * Log a failed ingest request with the fields a responder needs to find it:
+ * route, user and batch size. The error contributes only its constructor
+ * name. Driver messages are treated as unsafe to log — a D1 error can echo
+ * bound values, and the retired-source tests pin that neither the payload
+ * nor the driver message reaches the log (see "returns no success receipt
+ * if the evidence transaction fails"). Without the route/user/count fields
+ * a 500 at night is a bare sentence that cannot be matched to any caller.
+ */
+function logIngestFailure(route: string, userId: string, count: number, err: unknown): void {
+  const kind = err instanceof Error ? err.name : typeof err;
+  console.error(`ingest failed: ${route} user=${userId} records=${count} (${kind})`);
+}
+
 type EnvelopeResult<T> =
   | { ok: true; userId: string; records: T[]; ignored: number; acknowledgmentOrder: Array<number | AccountingAck | null> }
   | { ok: false; error: string };
@@ -345,7 +359,7 @@ async function handleTokenIngest(body: unknown, env: Env): Promise<Response> {
     });
     return Response.json({ ...receipt, ...(ignored ? { ignored } : {}) });
   } catch (err) {
-    console.error(err);
+    logIngestFailure("/ingest", userId, records.length, err);
     return Response.json({ error: "Internal server error" }, { status: 500 });
   }
 }
@@ -425,7 +439,7 @@ async function handleSessionIngest(body: unknown, env: Env): Promise<Response> {
       ...(ignored ? { ignored } : {}),
     });
   } catch (err) {
-    console.error(err);
+    logIngestFailure("/ingest/sessions", userId, records.length, err);
     return Response.json({ error: "Internal server error" }, { status: 500 });
   }
 }
@@ -448,9 +462,10 @@ async function handleEvidenceIngest(body: unknown, env: Env): Promise<Response> 
       );
     });
     return Response.json({ ...receipt, ...(ignored ? { ignored } : {}) });
-  } catch {
-    // Do not log bound values, source identifiers or request bodies.
-    console.error("Usage evidence ingest failed");
+  } catch (err) {
+    // Record contents, source identifiers and bound values stay out of the
+    // log; the route, user, batch size and error are what triage needs.
+    logIngestFailure("/ingest/evidence", userId, records.length, err);
     return Response.json({ error: "Internal server error" }, { status: 500 });
   }
 }
@@ -512,8 +527,8 @@ export default {
         return Response.json({ details_version: 1, acknowledgments,
           ...(validation.ignored ? { ingested: validation.records.length, ignored: validation.ignored } : {}),
         });
-      } catch {
-        console.error("Accounting detail ingest failed");
+      } catch (err) {
+        logIngestFailure("/ingest/details", validation.userId, validation.records.length, err);
         return Response.json({ error: "Internal server error" }, { status: 500 });
       }
     }

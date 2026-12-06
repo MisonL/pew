@@ -1,9 +1,8 @@
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { createInterface } from "node:readline";
 import type { AccountingGroup, Source, TokenDelta, UsageEvidence } from "@pew/core";
 import { inclusiveAccounting } from "../utils/accounting.js";
 import { jsonlCompleteBound } from "../utils/jsonl-offset.js";
+import { forEachJsonlLine } from "../utils/jsonl-scan.js";
 import { isAllZero, toNonNegInt } from "../utils/token-delta.js";
 
 /** A parsed token delta with metadata for bucket aggregation */
@@ -89,23 +88,18 @@ export async function parseClaudeFile(opts: {
   );
   if (startOffset >= endOffset) return { deltas, endOffset, emittedIds, skippedNoTimestamp };
 
-  const stream = createReadStream(filePath, {
-    encoding: "utf8",
+  await forEachJsonlLine({
+    filePath,
     start: startOffset,
-    end: endOffset - 1,
-  });
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
-
-  try {
-    for await (const line of rl) {
-      // Fast-path: skip lines that can't contain usage data
-      if (!line?.includes('"usage"')) continue;
-
+    end: endOffset,
+    // Fast-path: lines without this substring can't carry usage data.
+    fastPath: ['"usage"'],
+    onLine: (lineBytes) => {
       let obj: Record<string, unknown>;
       try {
-        obj = JSON.parse(line);
+        obj = JSON.parse(lineBytes.toString("utf8"));
       } catch {
-        continue;
+        return;
       }
 
       // Extract usage from message.usage or obj.usage
@@ -113,34 +107,34 @@ export async function parseClaudeFile(opts: {
       const usage = (msg?.usage || obj?.usage) as
         | Record<string, unknown>
         | undefined;
-      if (!usage || typeof usage !== "object") continue;
+      if (!usage || typeof usage !== "object") return;
 
       // Extract model
       const model =
         typeof (msg?.model ?? obj?.model) === "string"
           ? String(msg?.model ?? obj?.model).trim()
           : null;
-      if (!model) continue;
+      if (!model) return;
 
       // Extract timestamp
       const timestamp =
         typeof obj?.timestamp === "string" ? obj.timestamp : null;
       if (!timestamp) {
         skippedNoTimestamp++;
-        continue;
+        return;
       }
 
       const id = typeof msg?.id === "string" ? msg.id : null;
 
       // Dedup gate: an id already emitted in this sync-context is a duplicate
       // that must be suppressed. Absent id → cannot dedup safely, always keep.
-      if (id && seenMessageIds?.has(id)) continue;
+      if (id && seenMessageIds?.has(id)) return;
 
       // Normalize and filter zero deltas. Do this BEFORE marking the id as
       // seen — a zero-usage stub row must not occupy the id slot and cause
       // the real usage row (same id, later in the file) to be dropped.
       const delta = normalizeClaudeUsage(usage);
-      if (isAllZero(delta)) continue;
+      if (isAllZero(delta)) return;
 
       // Emit + record. Only real, non-zero deltas mark an id as seen.
       if (id) {
@@ -161,11 +155,8 @@ export async function parseClaudeFile(opts: {
           output: usage.output_tokens, reasoning: null,
         }, { origin: "claude:usage", model }) } : {}),
       });
-    }
-  } finally {
-    rl.close();
-    stream.destroy();
-  }
+    },
+  });
 
   return { deltas, endOffset, emittedIds, skippedNoTimestamp };
 }

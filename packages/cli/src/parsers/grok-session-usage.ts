@@ -1,7 +1,5 @@
-import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import type { AccountingGroup, QueueRecord, Source, TokenDelta } from "@pew/core";
 import type { ParsedDelta } from "./claude.js";
 import { normalizeGrokUsage } from "./grok.js";
@@ -9,6 +7,7 @@ import { addTokens, emptyTokenDelta, toUtcHalfHourStart } from "../utils/buckets
 import { isAllZero, toNonNegInt } from "../utils/token-delta.js";
 import { inclusiveAccounting, optionalToken, reportedCost } from "../utils/accounting.js";
 import { jsonlCompleteBound } from "../utils/jsonl-offset.js";
+import { forEachJsonlLine } from "../utils/jsonl-scan.js";
 import { discoverGrokUsageFiles } from "../discovery/sources.js";
 import { MAX_EPOCH_MS } from "../utils/time.js";
 
@@ -232,16 +231,16 @@ async function readGrokSessionEvents(
   const st = await stat(filePath);
   const end = await jsonlCompleteBound(filePath, 0, st.size, opts.endBound);
   if (end <= 0) return [];
-  const stream = createReadStream(filePath, { encoding: "utf8", end: end - 1 });
-  const rl = createInterface({
-    input: stream,
-    crlfDelay: Infinity,
+  await forEachJsonlLine({
+    filePath,
+    start: 0,
+    end,
+    fastPath: ["turn_completed"],
+    onLine: (lineBytes) => {
+      const parsed = parseTurnCompletedLine(lineBytes.toString("utf8"), opts.includeAccounting);
+      if (parsed && (!opts.requireEventId || parsed.eventId)) events.push(parsed);
+    },
   });
-  try { for await (const line of rl) {
-    if (!line.includes("turn_completed")) continue;
-    const parsed = parseTurnCompletedLine(line, opts.includeAccounting);
-    if (parsed && (!opts.requireEventId || parsed.eventId)) events.push(parsed);
-  } } finally { rl.close(); stream.destroy(); }
   if (opts.includeAccounting) await enrichFromUsageFile(join(dirname(filePath), "usage.json"), events);
   return events;
 }
