@@ -103,9 +103,10 @@ describe("sessions RPC handlers", () => {
       expect(db.prepare).toHaveBeenCalled();
     });
 
-    it("canonicalizes a bare day before binding it as an exclusive upper bound", async () => {
-      // A bare `to` used to be bound as "2026-01-31", which compares before
-      // every timestamp on that day and silently drops the whole last day.
+    it("binds a bare upper bound as the end of that day", async () => {
+      // A bare `to` bound as its own midnight compares before every
+      // timestamp on that day and silently drops the whole last day; the
+      // upper bound is the NEXT midnight so the day stays included.
       db.all.mockResolvedValue({ results: [] });
       const request: ListSessionsRequest = {
         method: "sessions.list",
@@ -117,7 +118,7 @@ describe("sessions RPC handlers", () => {
       await handleSessionsRpc(request, db);
 
       expect(db.bind).toHaveBeenCalledWith(
-        "u1", "2026-01-01T00:00:00.000Z", "2026-01-31T00:00:00.000Z", 50, 0,
+        "u1", "2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z", 50, 0,
       );
     });
 

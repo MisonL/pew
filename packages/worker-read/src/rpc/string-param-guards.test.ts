@@ -5,6 +5,7 @@ import { handleAuthRpc } from "./auth";
 import { handleSettingsRpc } from "./settings";
 import { handleDevicesRpc } from "./devices";
 import { handleAdminRpc } from "./admin";
+import { handleTeamsRpc } from "./teams";
 import type { D1Database } from "@cloudflare/workers-types";
 
 // Required string parameters are bound straight into SQL. A truthiness check
@@ -32,6 +33,9 @@ const cases: Array<[string, Handler, Record<string, unknown>]> = [
   ["devices.exists", handleDevicesRpc, { userId: "u1", deviceId: {} }],
   ["devices.checkDuplicateAlias", handleDevicesRpc, { userId: "u1", alias: {}, excludeDeviceId: "d2" }],
   ["settings.getApp", handleSettingsRpc, { key: {} }],
+  ["teams.getById", handleTeamsRpc, { teamId: {} }],
+  ["teams.checkSlugExists", handleTeamsRpc, { slug: {} }],
+  ["teams.getMembership", handleTeamsRpc, { userId: "u1", teamId: 123 }],
 ];
 
 describe("RPC required string guards accept strings only", () => {

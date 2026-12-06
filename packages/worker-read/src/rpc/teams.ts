@@ -14,6 +14,7 @@ import type {
   TeamDetailRow, TeamMemberRow, TeamRow, TeamsRpcRequest,
 } from "./teams-types";
 import { isValidUserId } from "./sessions";
+import { isNonEmptyString } from "./filters";
 export type * from "./teams-types";
 
 // ---------------------------------------------------------------------------
@@ -24,7 +25,7 @@ async function handleGetTeamMembership(
   req: GetTeamMembershipRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId || !isValidUserId(req.userId)) {
+  if (!isNonEmptyString(req.teamId) || !isValidUserId(req.userId)) {
     return Response.json(
       { error: "teamId and userId are required" },
       { status: 400 }
@@ -93,7 +94,7 @@ async function handleCheckTeamSlugExists(
   req: CheckTeamSlugExistsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.slug) {
+  if (!isNonEmptyString(req.slug)) {
     return Response.json({ error: "slug is required" }, { status: 400 });
   }
 
@@ -109,7 +110,7 @@ async function handleGetTeamById(
   req: GetTeamByIdRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId) {
+  if (!isNonEmptyString(req.teamId)) {
     return Response.json({ error: "teamId is required" }, { status: 400 });
   }
 
@@ -148,7 +149,7 @@ async function handleGetTeamMembers(
   req: GetTeamMembersRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId) {
+  if (!isNonEmptyString(req.teamId)) {
     return Response.json({ error: "teamId is required" }, { status: 400 });
   }
 
@@ -196,7 +197,7 @@ async function handleGetTeamSeasonRegistrations(
   req: GetTeamSeasonRegistrationsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId) {
+  if (!isNonEmptyString(req.teamId)) {
     return Response.json({ error: "teamId is required" }, { status: 400 });
   }
 
@@ -212,7 +213,7 @@ async function handleCountTeamMembers(
   req: CountTeamMembersRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId) {
+  if (!isNonEmptyString(req.teamId)) {
     return Response.json({ error: "teamId is required" }, { status: 400 });
   }
 
@@ -228,7 +229,7 @@ async function handleGetTeamLogoUrl(
   req: GetTeamLogoUrlRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId) {
+  if (!isNonEmptyString(req.teamId)) {
     return Response.json({ error: "teamId is required" }, { status: 400 });
   }
 
@@ -244,7 +245,7 @@ async function handleFindTeamByInviteCode(
   req: FindTeamByInviteCodeRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.inviteCode) {
+  if (!isNonEmptyString(req.inviteCode)) {
     return Response.json({ error: "inviteCode is required" }, { status: 400 });
   }
 
@@ -260,7 +261,7 @@ async function handleCheckTeamMembershipExists(
   req: CheckTeamMembershipExistsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId || !isValidUserId(req.userId)) {
+  if (!isNonEmptyString(req.teamId) || !isValidUserId(req.userId)) {
     return Response.json(
       { error: "teamId and userId are required" },
       { status: 400 }
@@ -279,7 +280,7 @@ async function handleGetAppSetting(
   req: GetAppSettingRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.key) {
+  if (!isNonEmptyString(req.key)) {
     return Response.json({ error: "key is required" }, { status: 400 });
   }
 
@@ -295,7 +296,7 @@ async function handleGetTeamMemberUserIds(
   req: GetTeamMemberUserIdsRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId) {
+  if (!isNonEmptyString(req.teamId)) {
     return Response.json({ error: "teamId is required" }, { status: 400 });
   }
 
@@ -311,7 +312,7 @@ async function handleGetTeamOwner(
   req: GetTeamOwnerRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.teamId) {
+  if (!isNonEmptyString(req.teamId)) {
     return Response.json({ error: "teamId is required" }, { status: 400 });
   }
 

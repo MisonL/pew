@@ -5,7 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
-import { isValidOptionalFilter, normalizeWindowDate } from "./filters";
+import { isInvertedWindow, isValidOptionalFilter, normalizeWindowDate, normalizeWindowDateUpper } from "./filters";
 import { clampedLimit, clampedOffset } from "./pagination";
 
 /** A userId is bound straight into SQL: it must be a string, not just truthy. */
@@ -23,6 +23,20 @@ export function isValidUserId(value: unknown): value is string {
 function optionalWindow(value: unknown): string | null | undefined {
   if (value === undefined || value === null) return undefined;
   return normalizeWindowDate(value);
+}
+
+/** optionalWindow for the upper bound: a bare day covers through its end. */
+function optionalWindowUpper(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return undefined;
+  return normalizeWindowDateUpper(value);
+}
+
+/** An inverted optional window is the caller's date error, not an empty set. */
+function invertedWindowGuard(fromDate: string | undefined, toDate: string | undefined): Response | null {
+  if (fromDate !== undefined && toDate !== undefined && isInvertedWindow(fromDate, toDate)) {
+    return Response.json({ error: "fromDate must not be after toDate" }, { status: 400 });
+  }
+  return null;
 }
 
 /** Upper bound for an explicit `sessions.getRecords` limit. */
@@ -125,13 +139,15 @@ async function handleListSessions(
   db: D1Database
 ): Promise<Response> {
   const fromDate = optionalWindow(req.fromDate);
-  const toDate = optionalWindow(req.toDate);
+  const toDate = optionalWindowUpper(req.toDate);
   if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
   if (fromDate === null || toDate === null) {
     return Response.json({ error: "fromDate and toDate must be valid dates" }, { status: 400 });
   }
+  const inverted = invertedWindowGuard(fromDate, toDate);
+  if (inverted) return inverted;
 
   // clampedLimit truncates and lower-clamps: SQLite reads a negative LIMIT as
   // "no limit" and rejects a fractional one with "datatype mismatch".
@@ -177,13 +193,15 @@ async function handleGetSessionStats(
   db: D1Database
 ): Promise<Response> {
   const fromDate = optionalWindow(req.fromDate);
-  const toDate = optionalWindow(req.toDate);
+  const toDate = optionalWindowUpper(req.toDate);
   if (!isValidUserId(req.userId)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
   if (fromDate === null || toDate === null) {
     return Response.json({ error: "fromDate and toDate must be valid dates" }, { status: 400 });
   }
+  const inverted = invertedWindowGuard(fromDate, toDate);
+  if (inverted) return inverted;
 
   const conditions = ["user_id = ?"];
   const params: unknown[] = [req.userId];
@@ -216,13 +234,15 @@ async function handleCountSessions(
   db: D1Database
 ): Promise<Response> {
   const fromDate = optionalWindow(req.fromDate);
-  const toDate = optionalWindow(req.toDate);
+  const toDate = optionalWindowUpper(req.toDate);
   if (!isValidUserId(req.userId) || !isValidOptionalFilter(req.source)) {
     return Response.json({ error: "userId is required" }, { status: 400 });
   }
   if (fromDate === null || toDate === null) {
     return Response.json({ error: "fromDate and toDate must be valid dates" }, { status: 400 });
   }
+  const inverted = invertedWindowGuard(fromDate, toDate);
+  if (inverted) return inverted;
 
   const conditions = ["user_id = ?"];
   const params: unknown[] = [req.userId];
@@ -254,11 +274,18 @@ async function handleGetSessionRecords(
   db: D1Database
 ): Promise<Response> {
   const fromDate = normalizeWindowDate(req.fromDate);
-  const toDate = normalizeWindowDate(req.toDate);
+  const toDate = normalizeWindowDateUpper(req.toDate);
   if (!isValidUserId(req.userId) || fromDate === null || toDate === null ||
       !isValidOptionalFilter(req.source) || !isValidOptionalFilter(req.kind)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
+      { status: 400 }
+    );
+  }
+
+  if (isInvertedWindow(fromDate, toDate)) {
+    return Response.json(
+      { error: "fromDate must not be after toDate" },
       { status: 400 }
     );
   }

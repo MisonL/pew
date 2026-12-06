@@ -5,7 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
-import { normalizeWindowDate, isNonEmptyString } from "./filters";
+import { isInvertedWindow, isNonEmptyString, normalizeWindowDate, normalizeWindowDateUpper } from "./filters";
 import { clampedLimit, clampedOffset } from "./pagination";
 import { isValidUserId } from "./sessions";
 
@@ -350,9 +350,10 @@ export async function handleAdminRpc(
       // canonicalized to its UTC midnight, and anything that is not a window
       // is rejected here rather than bound as raw text.
       const fromDate = normalizeWindowDate(request.fromDate);
-      const toDate = normalizeWindowDate(request.toDate);
+      const toDate = normalizeWindowDateUpper(request.toDate);
       if (
         fromDate === null || toDate === null ||
+        isInvertedWindow(fromDate, toDate) ||
         !Number.isInteger(tzOffset) || Math.abs(tzOffset) > 840 ||
         (request.source !== undefined && typeof request.source !== "string") ||
         (request.model !== undefined && typeof request.model !== "string")

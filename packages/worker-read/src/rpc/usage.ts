@@ -7,7 +7,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { displayCounters, type AccountedCounts } from "@pew/core";
 import { ACCOUNTED_USAGE_SQL } from "./accounting";
-import { isValidOptionalFilter, normalizeWindowDate } from "./filters";
+import { isInvertedWindow, isValidGranularity, isValidOptionalFilter, normalizeWindowDate, normalizeWindowDateUpper } from "./filters";
 import { isValidUserId } from "./sessions";
 import { mergeUsageRows } from "./usage-aggregation";
 
@@ -177,12 +177,26 @@ async function handleGetUsage(
   // bind (a number compares as a different SQLite type and silently empties
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
-  const toDate = normalizeWindowDate(req.toDate);
+  const toDate = normalizeWindowDateUpper(req.toDate);
   if (!isValidUserId(req.userId) || fromDate === null || toDate === null ||
       !isValidOptionalFilter(req.source) ||
       !isValidOptionalFilter(req.deviceId)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required; filters must be strings" },
+      { status: 400 }
+    );
+  }
+
+  if (isInvertedWindow(fromDate, toDate)) {
+    return Response.json(
+      { error: "fromDate must not be after toDate" },
+      { status: 400 }
+    );
+  }
+
+  if (req.granularity !== undefined && !isValidGranularity(req.granularity)) {
+    return Response.json(
+      { error: "granularity must be day or half-hour" },
       { status: 400 }
     );
   }
@@ -292,12 +306,19 @@ async function handleGetUsageTotals(
   // bind (a number compares as a different SQLite type and silently empties
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
-  const toDate = normalizeWindowDate(req.toDate);
+  const toDate = normalizeWindowDateUpper(req.toDate);
   if (!isValidUserId(req.userId) || fromDate === null || toDate === null ||
       !isValidOptionalFilter(req.source) ||
       !isValidOptionalFilter(req.deviceId)) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required; filters must be strings" },
+      { status: 400 }
+    );
+  }
+
+  if (isInvertedWindow(fromDate, toDate)) {
+    return Response.json(
+      { error: "fromDate must not be after toDate" },
       { status: 400 }
     );
   }
@@ -347,10 +368,17 @@ async function handleGetDeviceSummary(
   // bind (a number compares as a different SQLite type and silently empties
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
-  const toDate = normalizeWindowDate(req.toDate);
+  const toDate = normalizeWindowDateUpper(req.toDate);
   if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
+      { status: 400 }
+    );
+  }
+
+  if (isInvertedWindow(fromDate, toDate)) {
+    return Response.json(
+      { error: "fromDate must not be after toDate" },
       { status: 400 }
     );
   }
@@ -395,10 +423,17 @@ async function handleGetDeviceCostDetails(
   // bind (a number compares as a different SQLite type and silently empties
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
-  const toDate = normalizeWindowDate(req.toDate);
+  const toDate = normalizeWindowDateUpper(req.toDate);
   if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
+      { status: 400 }
+    );
+  }
+
+  if (isInvertedWindow(fromDate, toDate)) {
+    return Response.json(
+      { error: "fromDate must not be after toDate" },
       { status: 400 }
     );
   }
@@ -431,10 +466,24 @@ async function handleGetDeviceTimeline(
   // bind (a number compares as a different SQLite type and silently empties
   // the filter), then canonicalize a bare day to the instant SQL compares.
   const fromDate = normalizeWindowDate(req.fromDate);
-  const toDate = normalizeWindowDate(req.toDate);
+  const toDate = normalizeWindowDateUpper(req.toDate);
   if (!isValidUserId(req.userId) || fromDate === null || toDate === null) {
     return Response.json(
       { error: "userId, fromDate, and toDate are required" },
+      { status: 400 }
+    );
+  }
+
+  if (isInvertedWindow(fromDate, toDate)) {
+    return Response.json(
+      { error: "fromDate must not be after toDate" },
+      { status: 400 }
+    );
+  }
+
+  if (req.granularity !== undefined && !isValidGranularity(req.granularity)) {
+    return Response.json(
+      { error: "granularity must be day or half-hour" },
       { status: 400 }
     );
   }
