@@ -2,7 +2,31 @@
 
 ## Unreleased
 
+### Changed
+- Round 71 hot-path round:
+  - The CLI's JSONL parsers scan raw 256 KiB chunks instead of paying
+    readline's one scheduler tick per line. Measured on 236 MB of real
+    logs, the claude token parser went from 241 to 628 MB/s and codex
+    from 207 to 580 MB/s; both session collectors roughly doubled
+    (claude 187→256, codex 181→315 MB/s), and grok session updates share
+    the same scanner. Per-file output is byte-identical on 120 real
+    files (deltas, offsets, emitted ids, usage-edge keys, totals and
+    skip counters). A first full scan of a ~34 GB history drops from
+    roughly 2.4 minutes of parsing to under a minute.
+  - Codex rollouts spend ~94% of their bytes in record types the parser
+    never consumes; those lines are now filtered on raw bytes and never
+    decoded into strings.
+
 ### Fixed
+- Round 71 observability round:
+  - Ingest 500s now log the failing route, user id and batch size.
+    Token/session failures used to log a bare stack and
+    evidence/accounting a fixed sentence with no error at all, so a
+    night-time responder could not match a failure to any caller. The
+    error contributes only its constructor name: driver messages are
+    treated as unsafe to log because a D1 error can echo bound values —
+    the existing no-payload logging contract is unchanged and pinned by
+    tests (mutating the name back to the driver message turns six red).
 - Round 70 fixes:
   - The G2 secret scan now covers exactly what a push publishes: the
     pre-push hook forwards git's ref lines and gitleaks scans one
