@@ -428,6 +428,17 @@ GHSA-pc58-hwjq-p385 的修复，见 `packages/web/src/lib/json-response.ts` 顶�
 docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d
 ```
 
+**用 overlay 部署时必须把它固化进 `.env`**：`-f` 只作用于本次调用，`upgrade.sh`
+与任何裸 `docker compose up -d`（升级、排障、恢复）都不带 `-f`，会以基础 compose
+重建 web——7020 重新发布到 0.0.0.0，caddy 容器变成 orphan 继续运行，而升级脚本的
+健康检查与 provenance 校验都会通过、不报任何错。在 `.env` 里固定：
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
+```
+
+proxy overlay 同理（`...proxy.yml`），见下方硬约束清单旁的说明。
+
 接入骨架见 `docker-compose.caddy.yml` + `Caddyfile`（把 `Caddyfile` 里的
 `example.intranet.corp` 换成你的内网域名）。
 
@@ -863,6 +874,8 @@ fi
 # PEW_REVISION/PEW_VERSION 写进 OCI label：缺了它们，镜像的 revision/version 为空，
 # `docker image inspect` 的 digest 无法反查 pew 代码版本（compose 已声明这两个 args，
 # 但不会自动把宿主环境转发给 Dockerfile）。
+# 用了 caddy/proxy overlay 的部署，先确认 .env 固化了 COMPOSE_FILE（见 Caddy 节）：
+# 这几条裸 compose 命令会按 .env 选文件，没固化就退回基础 compose、重开发 7020。
 PEW_REVISION=$(git rev-parse HEAD) PEW_VERSION=$(node -p "require('../../package.json').version") \
   docker compose build                               # 镜像本地构建，无远端可 pull
 docker compose up -d
@@ -898,7 +911,8 @@ docker compose up -d
   「自检三步」再动生产）。
 - 升级后跑一次 `verify-migrations.ts` 对账表/索引计数（rqlite 未发布宿主端口，用「验证」小节的 `docker compose exec d1-http` 形态，不要在宿主直接 `bun run`）。
 - **应用回滚**：迁移只进不退（`_migrations` 无 down migration），回滚前先备份 `.db`。
-  重启式 `upgrade.sh` 会在构建前自动把当前的 `pew-selfhost:local` / `pew:standalone` 打为
+  重启式 `upgrade.sh` 会在构建前自动把各容器**正在运行**的镜像（按 `docker inspect`
+  的 image id，不是可变的 `:local` / `:standalone` 名字）打为
   `pew-selfhost:previous` / `pew:standalone.previous`，回滚前先核验它们存在：
   `docker image inspect pew-selfhost:previous pew:standalone.previous`。
   手工升级（不经过 `upgrade.sh`）需自己在 build 之前打这两个旧标签：

@@ -51,10 +51,18 @@ Environment:
   PEW_BACKUP_DIR                Backup target directory (default ~/pew-backups).
   PEW_BACKUP_LOCK               flock path shared with the backup cron job.
 
-Before a restarting build, the current pew-selfhost:local and pew:standalone
-images are tagged as *.previous with pure `docker tag` operations (no image is
-rebuilt), so the README
-rollback sequence has the old image to restore.
+Before a restarting build, the image each container is ACTUALLY running is
+tagged as pew-selfhost:previous / pew:standalone.previous with a pure
+`docker tag` (no image is rebuilt), so the README rollback sequence has the
+old image to restore. Tagging the mutable :local / :standalone names
+instead would grab a pre-warm build that never ran.
+
+Deployments that start the stack with a compose overlay
+(docker-compose.caddy.yml / docker-compose.proxy.yml) must pin
+COMPOSE_FILE=docker-compose.yml:docker-compose.<overlay>.yml in .env:
+every compose call here and in plain `docker compose up -d` uses the base
+file otherwise, republishing 7020 on 0.0.0.0 and orphaning the proxy
+container — while the health and provenance checks still pass.
 USAGE
 }
 
