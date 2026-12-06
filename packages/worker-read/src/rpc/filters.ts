@@ -66,3 +66,12 @@ export function isValidOptionalFilter(value: unknown): value is string | undefin
   return value === undefined || value === null || value === "" ||
     (typeof value === "string" && value.length <= MAX_STRING_LENGTH);
 }
+
+/**
+ * A required string parameter that is bound straight into SQL. A truthiness
+ * check only rules out falsy values: a number or object passed it, reached
+ * D1's bind, and answered 500 for what is the caller's input error.
+ */
+export function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}

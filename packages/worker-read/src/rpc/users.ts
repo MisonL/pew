@@ -7,6 +7,7 @@
 
 import type { D1Database } from "@cloudflare/workers-types";
 import { clampedLimit } from "./pagination";
+import { isNonEmptyString } from "./filters";
 import type {
   CheckSharedSeasonRequest, CheckSharedTeamRequest, CheckSlugExistsRequest,
   GetPublicUserBySlugOrIdRequest, GetUserApiKeyRequest, GetUserByApiKeyRequest,
@@ -77,7 +78,7 @@ async function handleGetUserById(
   req: GetUserByIdRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.id) {
+  if (!isNonEmptyString(req.id)) {
     return Response.json({ error: "Missing id" }, { status: 400 });
   }
 
@@ -95,7 +96,7 @@ async function handleGetUserBySlug(
   req: GetUserBySlugRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.slug) {
+  if (!isNonEmptyString(req.slug)) {
     return Response.json({ error: "Missing slug" }, { status: 400 });
   }
 
@@ -113,7 +114,7 @@ async function handleGetUserByEmail(
   req: GetUserByEmailRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.email) {
+  if (!isNonEmptyString(req.email)) {
     return Response.json({ error: "Missing email" }, { status: 400 });
   }
 
@@ -131,7 +132,7 @@ async function handleGetUserByApiKey(
   req: GetUserByApiKeyRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.apiKey) {
+  if (!isNonEmptyString(req.apiKey)) {
     return Response.json({ error: "Missing apiKey" }, { status: 400 });
   }
 
@@ -147,7 +148,7 @@ async function handleGetUserByOAuthAccount(
   req: GetUserByOAuthAccountRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.provider || !req.providerAccountId) {
+  if (!isNonEmptyString(req.provider) || !isNonEmptyString(req.providerAccountId)) {
     return Response.json(
       { error: "Missing provider or providerAccountId" },
       { status: 400 },
@@ -171,7 +172,7 @@ async function handleCheckSlugExists(
   req: CheckSlugExistsRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.slug) {
+  if (!isNonEmptyString(req.slug)) {
     return Response.json({ error: "Missing slug" }, { status: 400 });
   }
 
@@ -243,7 +244,7 @@ async function handleSearchUsers(
   req: SearchUsersRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.query) {
+  if (!isNonEmptyString(req.query)) {
     return Response.json({ error: "Missing query" }, { status: 400 });
   }
 
@@ -394,7 +395,7 @@ async function handleGetPublicUserBySlugOrId(
   req: GetPublicUserBySlugOrIdRequest,
   db: D1Database,
 ): Promise<Response> {
-  if (!req.slugOrId) {
+  if (!isNonEmptyString(req.slugOrId)) {
     return Response.json({ error: "Missing slugOrId" }, { status: 400 });
   }
 

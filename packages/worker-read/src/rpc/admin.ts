@@ -5,7 +5,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
-import { normalizeWindowDate } from "./filters";
+import { normalizeWindowDate, isNonEmptyString } from "./filters";
 import { clampedLimit, clampedOffset } from "./pagination";
 import { isValidUserId } from "./sessions";
 
@@ -138,7 +138,7 @@ async function handleGetAuditLog(
   req: GetAuditLogRequest,
   _db: D1Database
 ): Promise<Response> {
-  if (!req.logId) {
+  if (!isNonEmptyString(req.logId)) {
     return Response.json({ error: "logId is required" }, { status: 400 });
   }
 

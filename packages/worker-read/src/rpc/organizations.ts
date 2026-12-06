@@ -6,6 +6,7 @@
 
 import type { D1Database } from "@cloudflare/workers-types";
 import { isValidUserId } from "./sessions";
+import { isNonEmptyString } from "./filters";
 
 // ---------------------------------------------------------------------------
 // Response Types
@@ -173,7 +174,7 @@ async function handleGetOrganizationById(
   req: GetOrganizationByIdRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.orgId) {
+  if (!isNonEmptyString(req.orgId)) {
     return Response.json({ error: "orgId is required" }, { status: 400 });
   }
 
@@ -191,7 +192,7 @@ async function handleGetOrganizationBySlug(
   req: GetOrganizationBySlugRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.slug) {
+  if (!isNonEmptyString(req.slug)) {
     return Response.json({ error: "slug is required" }, { status: 400 });
   }
 
@@ -209,7 +210,7 @@ async function handleCheckOrgMembership(
   req: CheckOrgMembershipRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.orgId || !isValidUserId(req.userId)) {
+  if (!isNonEmptyString(req.orgId) || !isValidUserId(req.userId)) {
     return Response.json(
       { error: "orgId and userId are required" },
       { status: 400 }
@@ -231,7 +232,7 @@ async function handleListOrgMembers(
   req: ListOrgMembersRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.orgId) {
+  if (!isNonEmptyString(req.orgId)) {
     return Response.json({ error: "orgId is required" }, { status: 400 });
   }
 
@@ -253,7 +254,7 @@ async function handleListOrgMembersAdmin(
   req: ListOrgMembersAdminRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.orgId) {
+  if (!isNonEmptyString(req.orgId)) {
     return Response.json({ error: "orgId is required" }, { status: 400 });
   }
 
@@ -275,7 +276,7 @@ async function handleCountOrgMembers(
   req: CountOrgMembersRequest,
   db: D1Database
 ): Promise<Response> {
-  if (!req.orgId) {
+  if (!isNonEmptyString(req.orgId)) {
     return Response.json({ error: "orgId is required" }, { status: 400 });
   }
 
