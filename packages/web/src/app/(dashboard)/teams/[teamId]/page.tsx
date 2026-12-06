@@ -568,11 +568,11 @@ export default function TeamDetailPage() {
     );
   }
 
-  // -------------------------------------------------------------------------
-  // Error
-  // -------------------------------------------------------------------------
-
-  if (error || !team) {
+  // Error — only a failed load with no team yet is a full-page error. A
+  // failed background revalidation keeps the last good team rendering (and
+  // the in-progress inline edits with it); the banner in the content says
+  // the refresh failed.
+  if (!team) {
     return (
       <div className="max-w-3xl space-y-8">
         <Button
@@ -609,6 +609,7 @@ export default function TeamDetailPage() {
 
       {/* Message */}
       <MessageBanner message={message} />
+      {error && <Banner variant="error" title={error} />}
 
       {/* Header */}
       <div className="flex items-start gap-4">
