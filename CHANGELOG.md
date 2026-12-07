@@ -3,6 +3,35 @@
 ## Unreleased
 
 ### Changed
+- Round 71 CLI-safety and quality-gate round:
+  - Unknown CLI options are rejected instead of silently ignored. `pew
+    sync --drp-revoked` used to run the default keep-pending upload path
+    as if the typo were not there (an exploration probe reproduced it
+    against real state). Every subcommand now checks its argv against its
+    declared options before running and exits 1 naming each unknown
+    flag, with a nearest-match suggestion when one is close and the
+    valid option list. Declared options stay accepted in both camelCase
+    and kebab-case spellings (citty emits both), and citty's
+    parent-run-after-subcommand behavior is left untouched so the
+    error is printed once, not once per level.
+  - The selfhost runtime files joined the global 95% coverage gate.
+    `deploy/selfhost/**/*.ts` sat outside the threshold at 77.6 / 69.9
+    / 75.9 / 77.8; `verify-migrations` and `reset-password` now export
+    `main()` and `reportFailure()` and are driven through their
+    orchestration paths (usage exits, idempotency, schema census,
+    revision shape, credential rewrite), the adapters gained
+    error-path, envelope and lifecycle batteries, and the five
+    module-load entry points are exempted by explicit path like the
+    CLI wire-up.
+  - The three real-runner integration cases left the L1 lane for their
+    own CI job (`runner-integration`, `bun run
+    test:runner-integration` with `vitest.runner.config.ts`). They
+    spawn `scripts/run-e2e.ts` as a real child — one boots a full
+    `next dev` — and measured 99–305 s alone; the default suite keeps
+    the 37 in-process `e2e-utils` cases, which run in about 2.3 s.
+    They are moved, not skipped: conditional skips are rejected by the
+    AST gate, and the lane is listed in `tsconfig.e2e.json` so tsc
+    still checks it.
 - Round 71 hot-path round:
   - The CLI's JSONL parsers scan raw 256 KiB chunks instead of paying
     readline's one scheduler tick per line. Measured on 236 MB of real
