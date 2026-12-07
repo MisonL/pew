@@ -246,7 +246,8 @@ describe("GET /api/usage", () => {
       expect(lean.records[0].accounting).toBeUndefined();
       const counters = ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"] as const;
       for (const field of counters) expect(lean.records[0][field]).toBe(full.records[0][field]);
-      // The read Worker is told to skip the details join outright.
+      // The modes go through the read Worker: plain opt-out drops the
+      // annotations (the display split still comes back precomputed).
       expect(mockDbRead.getUsageRecords.mock.calls[1]?.[3]).toMatchObject({ includeAccounting: false });
       expect(mockDbRead.getUsageRecords.mock.calls[0]?.[3]).not.toHaveProperty("includeAccounting");
       // The summary stays the raw legacy reconciliation basis in both modes.

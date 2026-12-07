@@ -41,6 +41,7 @@ import type {
   UsageTotals,
   DeviceUsageBundle,
   HourlyProfileRow,
+  SessionUsageProfile,
   TeamRow,
   TeamDetailRow,
   TeamMemberRow,
@@ -334,9 +335,12 @@ export interface DbRead {
     toDate: string,
     options?: {
       includeReportedCosts?: boolean;
-      /** `false` skips the accounting annotations (and the details join) in the read Worker. */
+      /**
+       * `false` drops the annotations from the response but keeps the display
+       * split: the read Worker returns precomputed `display` counters per row.
+       */
       includeAccounting?: boolean;
-      /** `true` keeps the details join but returns counters already projected, without the annotations. */
+      /** `true` overwrites the counters in place with the projected display values instead. */
       projectAccounting?: boolean;
       source?: string;
       deviceId?: string;
@@ -374,6 +378,17 @@ export interface DbRead {
       verifyUserId?: string;
     },
   ): Promise<HourlyProfileRow[]>;
+
+  /** Get aggregated usage summary and local half-hour peak slots for /sessions */
+  getSessionUsageProfile(
+    userId: string,
+    fromDate: string,
+    toDate: string,
+    options?: {
+      tzOffset?: number;
+      verifyUserId?: string;
+    },
+  ): Promise<SessionUsageProfile>;
 
   // ---------------------------------------------------------------------------
   // Devices domain RPC methods

@@ -5,7 +5,7 @@ import { Zap, Brain } from "lucide-react";
 import { useSessionData } from "@/hooks/use-session-data";
 import { useTzOffset } from "@/hooks/use-tz-offset";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { useUsageData } from "@/hooks/use-usage-data";
+import { useSessionUsageProfile } from "@/hooks/use-session-usage-profile";
 import { useDeviceData } from "@/hooks/use-device-data";
 import { SessionOverview } from "@/components/dashboard/session-overview";
 import { StatCard, StatGrid } from "@/components/dashboard/stat-card";
@@ -22,7 +22,11 @@ import {
 import type { Period } from "@/components/dashboard/period-selector";
 import { computeTokensPerHour } from "@/lib/session-helpers";
 import { computeReasoningRatio } from "@/lib/cost-helpers";
-import { detectPeakHours, getLocalToday, aggregateHourlyTokens } from "@/lib/date-helpers";
+import {
+  detectPeakHoursFromProfile,
+  getLocalToday,
+  aggregateHourlyTokensFromProfile,
+} from "@/lib/date-helpers";
 import { formatTokens } from "@/lib/utils";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 
@@ -78,16 +82,12 @@ export default function SessionsPage() {
     ...(to ? { to } : {}),
   });
 
-  // Half-hour granularity powers peak hours, total tokens/hour, and reasoning
-  // ratio (the summary carries the server-side accounting projection). Peaks
-  // are ranked by total_tokens, which the annotation split preserves, so
-  // dropping the annotations leaves every peak and bar unchanged.
-  const { data: halfHourUsage, loading: halfHourLoading, error: halfHourError } = useUsageData({
+  // Pre-aggregated summary + half-hour peak slots directly from usage_bases:
+  // the page used to download a month of half-hour rows (with annotations) to
+  // derive five numbers, a 24-slot histogram and the peak list.
+  const { data: usageProfile, loading: usageProfileLoading, error: usageProfileError } = useSessionUsageProfile({
     from,
     ...(to ? { to } : {}),
-    granularity: "half-hour",
-    includeAccounting: false,
-    derived: false,
   });
 
   // Daily device timeline for the "By Device" dimension on Daily Activity;
@@ -105,27 +105,30 @@ export default function SessionsPage() {
 
   const efficiency = useMemo(
     () =>
-      halfHourUsage
-        ? computeTokensPerHour(halfHourUsage.summary.total_tokens, sessionData.overview)
+      usageProfile
+        ? computeTokensPerHour(usageProfile.summary.total_tokens, sessionData.overview)
         : null,
-    [halfHourUsage, sessionData.overview],
+    [usageProfile, sessionData.overview],
   );
 
   const reasoning = useMemo(
-    () => (halfHourUsage ? computeReasoningRatio(halfHourUsage.summary) : null),
-    [halfHourUsage],
+    () => (usageProfile ? computeReasoningRatio(usageProfile.summary) : null),
+    [usageProfile],
   );
 
   const today = useMemo(() => getLocalToday(tzOffset), [tzOffset]);
 
   const peakSlots = useMemo(
-    () => (halfHourUsage ? detectPeakHours(halfHourUsage.records, 5, tzOffset) : []),
-    [halfHourUsage, tzOffset],
+    () => (usageProfile ? detectPeakHoursFromProfile(usageProfile.slots, 5) : []),
+    [usageProfile],
   );
 
   const peakHourly = useMemo(
-    () => (halfHourUsage ? aggregateHourlyTokens(halfHourUsage.records, tzOffset) : new Array<number>(24).fill(0)),
-    [halfHourUsage, tzOffset],
+    () =>
+      usageProfile
+        ? aggregateHourlyTokensFromProfile(usageProfile.slots)
+        : new Array<number>(24).fill(0),
+    [usageProfile],
   );
 
   // Fill date gaps in message stats so chart extends to today
@@ -144,18 +147,18 @@ export default function SessionsPage() {
       {/* Each secondary request feeds its own panel: token totals, peak hours
           and the By Device timeline. Without their own banners a failed one
           renders "No peak hour data yet" / "No device data yet". */}
-      <ErrorBanner messagePrefix="Failed to load peak-hour data" error={halfHourError} />
+      <ErrorBanner messagePrefix="Failed to load peak-hour data" error={usageProfileError} />
       <ErrorBanner messagePrefix="Failed to load device activity" error={deviceError} />
 
       {/* Loading state */}
-      {(sessionData.loading || halfHourLoading) && <SessionsSkeleton />}
+      {(sessionData.loading || usageProfileLoading) && <SessionsSkeleton />}
 
       {/* Content — a failed load with no cached records is not "no sessions":
           the banner above says what happened, and the zeroed overview/charts
           must not render as if the account had no activity. A failed
           background revalidation keeps the last good records, so it keeps
           rendering them (the same rule as failedToLoad). */}
-      {!sessionData.loading && !(sessionData.error && sessionData.records.length === 0) && !halfHourLoading && (
+      {!sessionData.loading && !(sessionData.error && sessionData.records.length === 0) && !usageProfileLoading && (
         <>
           {/* Overview stat cards */}
           <SessionOverview data={sessionData.overview} subtitle={subtitle} />

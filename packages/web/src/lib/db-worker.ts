@@ -42,6 +42,7 @@ import {
   type UsageTotals,
   type DeviceUsageBundle,
   type HourlyProfileRow,
+  type SessionUsageProfile,
   type TeamRow,
   type TeamDetailRow,
   type TeamMemberRow,
@@ -672,6 +673,22 @@ export function createWorkerDbRead(): DbRead {
         toDate,
         source: options?.source,
         deviceId: options?.deviceId,
+        tzOffset: options?.tzOffset,
+        ...(options?.verifyUserId && { verifyUserId: options.verifyUserId }),
+      });
+    },
+
+    async getSessionUsageProfile(
+      userId: string,
+      fromDate: string,
+      toDate: string,
+      options?: { tzOffset?: number; verifyUserId?: string },
+    ): Promise<SessionUsageProfile> {
+      return rpc<SessionUsageProfile>({
+        method: "usage.getSessionUsageProfile",
+        userId,
+        fromDate,
+        toDate,
         tzOffset: options?.tzOffset,
         ...(options?.verifyUserId && { verifyUserId: options.verifyUserId }),
       });

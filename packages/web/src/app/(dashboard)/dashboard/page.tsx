@@ -8,7 +8,7 @@ import { useUsageData, toHeatmapData, toDailyPoints, type DailyPoint } from "@/h
 import { useHourlyProfile } from "@/hooks/use-hourly-profile";
 import { useTzOffset } from "@/hooks/use-tz-offset";
 import { usePricingMap, formatCost } from "@/hooks/use-pricing";
-import { summarizeAccounting } from "@/lib/accounting";
+import { accountedTotal, summarizeAccounting } from "@/lib/accounting";
 import type { UsageDimension } from "@/lib/usage-breakdown";
 import { computeTotalCost, toDailyCostPoints, computeCacheSavings, forecastMonthlyCost, toDailyCacheRates, type DailyCostPoint, type DailyCacheRate } from "@/lib/cost-helpers";
 import { compareWeekdayWeekend, computeMoMGrowth, computeWoWGrowth, toHourlyWeekdayWeekendFromProfile } from "@/lib/usage-helpers";
@@ -61,7 +61,13 @@ export default function DashboardPage() {
   const yearCovered =
     allTime || (range.from !== undefined && new Date(range.from).getTime() <= new Date(yearStart).getTime());
 
-  const yearData = useUsageData({ from: yearStart, to: range.to, enabled: !yearCovered, derived: false });
+  const yearData = useUsageData({
+    from: yearStart,
+    to: range.to,
+    enabled: !yearCovered,
+    derived: false,
+    includeAccounting: false,
+  });
   const yearStartDate = `${currentYear}-01-01`;
   const derivedYearRecords = useMemo(
     () => (yearCovered
@@ -97,7 +103,13 @@ export default function DashboardPage() {
   const comparisonError = momData.error;
 
   const accounting = useMemo(() => summarizeAccounting(records), [records]);
-  const yearTotalTokens = useMemo(() => summarizeAccounting(yearRecords).totalTokens, [yearRecords]);
+  // accountedTotal() prefers a precomputed `display` split, so the total is
+  // the same whether the rows came from the annotation-carrying main query or
+  // the display-only year query.
+  const yearTotalTokens = useMemo(
+    () => yearRecords.reduce((sum, r) => sum + accountedTotal(r), 0),
+    [yearRecords],
+  );
   const estimatedCost = useMemo(() => computeTotalCost(models, pricingMap), [models, pricingMap]);
   const cacheSavings = useMemo(() => computeCacheSavings(models, pricingMap), [models, pricingMap]);
 

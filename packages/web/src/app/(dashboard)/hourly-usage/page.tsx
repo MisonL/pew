@@ -386,9 +386,6 @@ export default function RecentPage() {
     includeAccounting: false,
   });
 
-  // The 72-hour timeline reads the last 72h of the same response instead of
-  // issuing its own overlapping query.
-  //
   // For hourly pattern charts, fetch last 30 days of half-hour data.
   // Exact instants, not bare dates: the API reads a bare `from` as UTC
   // midnight and widens a bare `to` by another UTC day, so at UTC+8 the first
@@ -403,14 +400,29 @@ export default function RecentPage() {
   const patternFrom = patternWindow.from;
   const patternTo = patternWindow.to;
 
-  // The pattern charts rank by accountedTotal(); the server-side projection
-  // returns exactly those numbers, so the annotations (the bulk of a 30-day
-  // half-hour response) never leave the server.
+  // Lightweight 72h half-hour query with accounting powers 72h cost &
+  // UsageInformation; the 30-day pattern query above runs without the raw
+  // annotations (the Worker returns the display split only).
+  const {
+    data: recentUsageData,
+    loading: recentUsageLoading,
+    error: recentError,
+  } = useUsageData({
+    from: recentFrom,
+    to: recentTo,
+    granularity: "half-hour",
+    derived: false,
+  });
+
+  // The pattern charts rank by accountedTotal(); with the annotations dropped
+  // the read Worker still returns the same numbers as a precomputed `display`
+  // split (displayCounters() prefers it), so the bulk of a 30-day half-hour
+  // response never crosses the wire.
   const { data: patternData, loading: patternLoading, error: patternError } = useUsageData({
     from: patternFrom,
     to: patternTo,
     granularity: "half-hour",
-    includeAccounting: "project",
+    includeAccounting: false,
     derived: false,
   });
 
@@ -426,19 +438,19 @@ export default function RecentPage() {
     includeAccounting: false,
   });
 
-  const allLoading = patternLoading || deviceLoading || patternDeviceLoading;
+  const allLoading = recentUsageLoading || patternLoading || deviceLoading || patternDeviceLoading;
 
   const { pricingMap, loading: pricingLoading } = usePricingMap();
 
   const recentRecords = useMemo(() => {
-    if (!patternData) return [];
+    if (!recentUsageData) return [];
     const fromMs = new Date(recentFrom).getTime();
     const toMs = new Date(recentTo).getTime();
-    return patternData.records.filter((r) => {
+    return recentUsageData.records.filter((r) => {
       const ms = new Date(r.hour_start).getTime();
       return ms >= fromMs && ms < toMs;
     });
-  }, [patternData, recentFrom, recentTo]);
+  }, [recentUsageData, recentFrom, recentTo]);
 
   const recentTotalTokens = useMemo(
     () => recentRecords.reduce((sum, r) => sum + r.total_tokens, 0),
@@ -446,12 +458,12 @@ export default function RecentPage() {
   );
 
   const halfHourPoints = useMemo(() => {
-    return patternData ? toHalfHourPoints(recentRecords, tzOffset, recentFrom, recentTo) : [];
-  }, [patternData, recentRecords, tzOffset, recentFrom, recentTo]);
+    return recentUsageData ? toHalfHourPoints(recentRecords, tzOffset, recentFrom, recentTo) : [];
+  }, [recentUsageData, recentRecords, tzOffset, recentFrom, recentTo]);
 
   const dailyGroups = useMemo(
-    () => (patternData ? groupByDate(recentRecords, pricingMap, tzOffset) : []),
-    [patternData, recentRecords, pricingMap, tzOffset],
+    () => (recentUsageData ? groupByDate(recentRecords, pricingMap, tzOffset) : []),
+    [recentUsageData, recentRecords, pricingMap, tzOffset],
   );
 
   // Compute hourly breakdowns from 30-day data
@@ -498,7 +510,7 @@ export default function RecentPage() {
       />
 
       {/* Error */}
-      <ErrorBanner messagePrefix="Failed to load usage data" error={patternError} />
+      <ErrorBanner messagePrefix="Failed to load usage data" error={recentError ?? patternError} />
       {/* Each of these feeds a panel of its own; swallowing the failure showed
           "No agent data available" and hid the By Device timeline. */}
       <ErrorBanner messagePrefix="Failed to load 72-hour device timeline" error={recentDeviceError} />

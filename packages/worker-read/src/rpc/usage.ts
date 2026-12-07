@@ -83,24 +83,37 @@ interface HourlyProfileRow {
   total_tokens: number;
 }
 
+interface SessionUsageSummaryRow {
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  reasoning_output_tokens: number;
+  total_tokens: number;
+}
+
+interface SessionUsageSlotRow {
+  day_of_week: number;
+  hour: number;
+  is_half: number;
+  hour_start: string;
+  total_tokens: number;
+}
+
 // ---------------------------------------------------------------------------
 
 export interface GetUsageRequest {
   includeReportedCosts?: boolean;
   /**
-   * Default true. `false` skips the usage_details join and the
-   * accounting_json column entirely — callers that only chart counters were
-   * paying for the join, the JSON build, and the group-by split on every row
-   * (measured at ~5x the plain aggregation over a two-year window) and then
-   * discarding the annotations in the web process.
+   * Default true. `false` drops the per-row annotations from the response but
+   * keeps the display split: the read Worker projects each merged row through
+   * displayCounters() and returns the result as `display`. The details still
+   * have to be read, because the projection is defined over them.
    */
   includeAccounting?: boolean;
   /**
    * Return counters already projected through displayCounters() and no
-   * annotations. Unlike `includeAccounting: false` this still reads the
-   * details, because the projection is defined over them; it only drops them
-   * from the response. A caller that would derive the same split itself gets
-   * the identical numbers without the payload.
+   * annotations. Overwrites the counter fields in place rather than adding a
+   * `display` object, for callers that want the row shape unchanged.
    */
   projectAccounting?: boolean;
   method: "usage.get";
@@ -158,11 +171,20 @@ export interface GetHourlyProfileRequest {
   tzOffset?: number;
 }
 
+export interface GetSessionUsageProfileRequest {
+  method: "usage.getSessionUsageProfile";
+  userId: string;
+  fromDate: string;
+  toDate: string;
+  tzOffset?: number;
+}
+
 export type UsageRpcRequest =
   | GetUsageRequest
   | GetUsageTotalsRequest
   | GetDeviceUsageBundleRequest
-  | GetHourlyProfileRequest;
+  | GetHourlyProfileRequest
+  | GetSessionUsageProfileRequest;
 
 // ---------------------------------------------------------------------------
 // Handlers
@@ -241,34 +263,11 @@ async function handleGetUsage(
     params.push(req.deviceId);
   }
 
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-
-  // Two shapes over the same filtered bases. With annotations, rows are split
-  // by accounting_json and merged back in JS; without them the aggregation is
-  // a single grouped pass over usage_bases with no details join at all. Both
-  // produce the same counters at the same grain — the split only exists to
-  // carry the annotations.
-  const sql = req.includeAccounting === false
-    ? `
-    SELECT
-      source,
-      model,
-      ${timeColumn},
-      SUM(input_tokens) AS input_tokens,
-      SUM(cached_input_tokens) AS cached_input_tokens,
-      SUM(output_tokens) AS output_tokens,
-      SUM(reasoning_output_tokens) AS reasoning_output_tokens,
-      SUM(total_tokens) AS total_tokens,
-      SUM(evidence_tokens) AS evidence_tokens,
-      SUM(approximate_tokens) AS approximate_tokens
-    FROM usage_bases
-    WHERE user_id = ? AND hour_start >= ? AND hour_start < ?
-      AND (event_id = '' OR total_tokens > 0)
-      ${conditions.length ? `AND ${conditions.join(" AND ")}` : ""}
-    GROUP BY ${groupBy}
-    ORDER BY hour_start ASC, source, model
-  `
-    : `
+  // A single accounted shape. The details join is always paid because the
+  // display projection is defined over the annotations: `includeAccounting:
+  // false` only changes what leaves the Worker (merged rows with a precomputed
+  // `display` object, no raw evidence), not what is read.
+  const sql = `
     SELECT
       source,
       model,
@@ -282,7 +281,7 @@ async function handleGetUsage(
       SUM(approximate_tokens) AS approximate_tokens,
       accounting_json, COUNT(*) AS accounting_count
     FROM (${ACCOUNTED_USAGE_SQL})
-    ${where}
+    ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""}
     GROUP BY ${groupBy}, accounting_json
     ORDER BY hour_start ASC, source, model, accounting_json
   `;
@@ -292,8 +291,12 @@ async function handleGetUsage(
     .bind(...prependParams, ...params)
     .all<UsageRow>();
 
-  if (req.includeAccounting === false) return Response.json({ result: results.results });
-  const rows = mergeUsageRows(results.results, ["hour_start", "source", "model"], req.includeReportedCosts === true);
+  const rows = mergeUsageRows(
+    results.results,
+    ["hour_start", "source", "model"],
+    req.includeReportedCosts === true,
+    req.includeAccounting === false ? "display-only" : "compact",
+  );
   rows.sort(
     (a, b) =>
       a.hour_start.localeCompare(b.hour_start) ||
@@ -484,11 +487,16 @@ async function handleGetDeviceUsageBundle(
     timelineStmt,
   ])) as [D1Result<DeviceSummaryRow>, D1Result<CostDetailRow>, D1Result<TimelineRow>];
 
-  const summary = mergeUsageRows(summaryRes.results, ["device_id"]).sort(
+  const summary = mergeUsageRows(summaryRes.results, ["device_id"], false, "display-only").sort(
     (a, b) => b.total_tokens - a.total_tokens || a.device_id.localeCompare(b.device_id),
   );
   const costDetails = mergeUsageRows(costDetailsRes.results, ["device_id", "source", "model"]);
-  const timeline = mergeUsageRows(timelineRes.results, ["date", "device_id"]).sort(
+  const timeline = mergeUsageRows(
+    timelineRes.results,
+    ["date", "device_id"],
+    false,
+    "display-only",
+  ).sort(
     (a, b) => Date.parse(a.date) - Date.parse(b.date) || a.device_id.localeCompare(b.device_id),
   );
 
@@ -550,6 +558,64 @@ async function handleGetHourlyProfile(
   return Response.json({ result: results.results });
 }
 
+async function handleGetSessionUsageProfile(
+  req: GetSessionUsageProfileRequest,
+  db: D1Database,
+): Promise<Response> {
+  if (!req.userId || !req.fromDate || !req.toDate) {
+    return Response.json({ error: "userId, fromDate, and toDate are required" }, { status: 400 });
+  }
+
+  const rawTz = req.tzOffset ?? 0;
+  const tzOffset = Number.isFinite(rawTz) && Math.abs(rawTz) <= 840 ? Math.trunc(rawTz) : 0;
+  const shifted = tzOffset !== 0 ? `datetime(hour_start, '${-tzOffset} minutes')` : "hour_start";
+
+  const summaryStmt = db
+    .prepare(
+      `SELECT
+        COALESCE(SUM(input_tokens), 0) AS input_tokens,
+        COALESCE(SUM(cached_input_tokens), 0) AS cached_input_tokens,
+        COALESCE(SUM(output_tokens), 0) AS output_tokens,
+        COALESCE(SUM(reasoning_output_tokens), 0) AS reasoning_output_tokens,
+        COALESCE(SUM(total_tokens), 0) AS total_tokens
+      FROM usage_bases
+      WHERE user_id = ? AND hour_start >= ? AND hour_start < ?
+        AND (event_id = '' OR total_tokens > 0)`,
+    )
+    .bind(req.userId, req.fromDate, req.toDate);
+
+  const slotsStmt = db
+    .prepare(
+      `SELECT
+        CAST(strftime('%w', ${shifted}) AS INTEGER) AS day_of_week,
+        CAST(strftime('%H', ${shifted}) AS INTEGER) AS hour,
+        CASE WHEN CAST(strftime('%M', ${shifted}) AS INTEGER) >= 30 THEN 1 ELSE 0 END AS is_half,
+        MIN(hour_start) AS hour_start,
+        SUM(total_tokens) AS total_tokens
+      FROM usage_bases
+      WHERE user_id = ? AND hour_start >= ? AND hour_start < ?
+        AND (event_id = '' OR total_tokens > 0)
+      GROUP BY day_of_week, hour, is_half
+      ORDER BY day_of_week ASC, hour ASC, is_half ASC`,
+    )
+    .bind(req.userId, req.fromDate, req.toDate);
+
+  const [summaryRes, slotsRes] = (await db.batch([summaryStmt, slotsStmt])) as [
+    D1Result<SessionUsageSummaryRow>,
+    D1Result<SessionUsageSlotRow>,
+  ];
+
+  const summary = summaryRes.results[0] ?? {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+    reasoning_output_tokens: 0,
+    total_tokens: 0,
+  };
+
+  return Response.json({ result: { summary, slots: slotsRes.results } });
+}
+
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
@@ -567,6 +633,8 @@ export async function handleUsageRpc(
       return handleGetDeviceUsageBundle(request, db);
     case "usage.getHourlyProfile":
       return handleGetHourlyProfile(request, db);
+    case "usage.getSessionUsageProfile":
+      return handleGetSessionUsageProfile(request, db);
     default:
       return Response.json(
         { error: `Unknown usage method: ${(request as { method: string }).method}` },

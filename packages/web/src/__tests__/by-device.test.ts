@@ -45,29 +45,47 @@ describe("GET /api/usage/by-device", () => {
     vi.mocked(dbModule.getDbRead).mockResolvedValue(mockDbRead as any);
   });
 
-  it.each([null, 90])("retains raw bases and exposes estimate assumptions (write=%s)", async (write) => {
-    vi.mocked(resolveUser).mockResolvedValue({ userId: "u1", email: "test@example.com" });
-    const r = accountingFixture();
-    const accounting = [{ status: "matched", basis: r.basis, groups: [{ ...r.groups[0],
-      counts: { ...r.groups[0]!.counts, cache_write_input_tokens: write } }] }];
-    const row = { ...r.basis, source: r.source, model: r.model, device_id: r.device_id, accounting };
-    mockDbRead.getDeviceUsageBundle.mockResolvedValue({
-      summary: [{ ...row, alias: null, first_seen: r.hour_start, last_seen: r.hour_start,
-        sources: r.source, models: r.model }],
-      costDetails: [row],
-      timeline: [{ ...row, date: "2026-09-01" }],
-    });
-    mockDbRead.getDynamicPricing.mockResolvedValue({ servedFrom: "kv", entries: [{ model: "openai/gpt-6-astra", provider: "OpenAI",
-      displayName: "GPT-6 Astra", inputPerMillion: 10, outputPerMillion: 50, cachedPerMillion: 1, cacheWritePerMillion: 12.5,
-      route: "direct", contextWindow: 1000000, origin: "models.dev", updatedAt: r.hour_start }] });
-    const response = await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02" }));
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.devices[0]).toMatchObject({ ...r.basis, accounting, estimated_cost_complete: write !== null });
-    expect(body.devices[0].estimated_cost).toBeGreaterThan(0);
-    expect(body.timeline[0]).toMatchObject({ ...r.basis, accounting });
-    expect(body.deviceDetails[0]).toMatchObject({ ...r.basis, accounting });
-  });
+  it.each([null, 90])(
+    "retains raw bases, passes the display split through, and exposes estimate assumptions (write=%s)",
+    async (write) => {
+      vi.mocked(resolveUser).mockResolvedValue({ userId: "u1", email: "test@example.com" });
+      const r = accountingFixture();
+      const accounting = [
+        {
+          status: "matched",
+          basis: r.basis,
+          groups: [
+            { ...r.groups[0], counts: { ...r.groups[0]!.counts, cache_write_input_tokens: write } },
+          ],
+        },
+      ];
+      const row = { ...r.basis, source: r.source, model: r.model, device_id: r.device_id, accounting };
+      // The read Worker merges summary and timeline rows in display-only mode:
+      // raw counters stay the reconciliation basis, `display` carries the
+      // disjoint split, and no annotations cross the wire.
+      const display = { input_tokens: 100, cached_input_tokens: 800, output_tokens: 30,
+        reasoning_output_tokens: 10, total_tokens: 940 };
+      mockDbRead.getDeviceUsageBundle.mockResolvedValue({
+        summary: [{ ...r.basis, device_id: r.device_id, display, alias: null,
+          first_seen: r.hour_start, last_seen: r.hour_start, sources: r.source, models: r.model }],
+        costDetails: [row],
+        timeline: [{ ...r.basis, device_id: r.device_id, display, date: "2026-09-01" }],
+      });
+      mockDbRead.getDynamicPricing.mockResolvedValue({ servedFrom: "kv", entries: [{ model: "openai/gpt-6-astra", provider: "OpenAI",
+        displayName: "GPT-6 Astra", inputPerMillion: 10, outputPerMillion: 50, cachedPerMillion: 1, cacheWritePerMillion: 12.5,
+        route: "direct", contextWindow: 1000000, origin: "models.dev", updatedAt: r.hour_start }] });
+      const response = await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02" }));
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.devices[0]).toMatchObject({ ...r.basis, display, estimated_cost_complete: write !== null });
+      expect(body.devices[0]).not.toHaveProperty("accounting");
+      expect(body.devices[0].estimated_cost).toBeGreaterThan(0);
+      expect(body.timeline[0]).toMatchObject({ ...r.basis, display });
+      expect(body.timeline[0]).not.toHaveProperty("accounting");
+      // Only the drill-down rows keep the evidence.
+      expect(body.deviceDetails[0]).toMatchObject({ ...r.basis, accounting });
+    },
+  );
 
   it("omits the drill-down rows when includeDetails=0, keeping devices and timeline intact", async () => {
     // The dashboard's breakdown charts read only `devices` and `timeline`;
@@ -92,57 +110,27 @@ describe("GET /api/usage/by-device", () => {
     expect(body.devices[0].estimated_cost).toBeGreaterThanOrEqual(0);
   });
 
-  it("omits the annotation payload when includeAccounting=0 and pre-splits the counters", async () => {
-    // The dashboard breakdown charts pass includeAccounting=0: on an all-time
-    // window the annotations are 10.8 MB of an 11 MB response. The counters
-    // must still be the same display split the client would have derived.
-    vi.mocked(resolveUser).mockResolvedValue({ userId: "u1", email: "test@example.com" });
-    const r = accountingFixture();
-    const accounting = [{ status: "matched" as const, basis: r.basis, groups: [r.groups[0]!] }];
-    const row = { ...r.basis, source: r.source, model: r.model, device_id: r.device_id, accounting };
-    mockDbRead.getDeviceUsageBundle.mockResolvedValue({
-      summary: [{ ...row, alias: null, first_seen: r.hour_start, last_seen: r.hour_start,
-        sources: r.source, models: r.model }],
-      costDetails: [row],
-      timeline: [{ ...row, date: "2026-09-01" }],
-    });
-
-    const full = await (await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02" }))).json();
-    const lean = await (await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02", includeAccounting: "0" }))).json();
-
-    expect(full.devices[0].accounting).toBeDefined();
-    expect(full.timeline[0].accounting).toBeDefined();
-    expect(lean.devices[0].accounting).toBeUndefined();
-    expect(lean.timeline[0].accounting).toBeUndefined();
-    // Same counted values, only the evidence annotations are gone.
-    for (const field of ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"]) {
-      expect(lean.devices[0][field]).toBe(full.devices[0][field]);
-      expect(lean.timeline[0][field]).toBe(full.timeline[0][field]);
-    }
-    expect(lean.devices[0].estimated_cost).toBe(full.devices[0].estimated_cost);
-  });
-
-  it("pre-splits the drill-down rows too when includeAccounting=0", async () => {
-    // deviceDetails used to keep the raw legacy counters while devices and
-    // timeline were projected, so summing a device's drill-down rows disagreed
-    // with the device row it was drilled from.
+  it("pre-splits the drill-down rows when includeAccounting=0 so they agree with the device row", async () => {
+    // deviceDetails used to keep the raw legacy counters while the device row
+    // carried the projected split, so summing a device's drill-down rows
+    // disagreed with the device row it was drilled from.
     vi.mocked(resolveUser).mockResolvedValue({ userId: "u1", email: "test@example.com" });
     const r = accountingFixture();
     const group = r.groups[0]!;
     // A group whose explicit cache split differs from the legacy basis: the
-    // projection moves 200 tokens from input to cached.
+    // projection moves tokens from input to cached.
     const accounting = [{ status: "matched" as const, basis: r.basis,
       groups: [{ ...group, counts: { ...group.counts, cache_read_input_tokens: 600, cache_write_input_tokens: 300 } }] }];
     const row = { ...r.basis, source: r.source, model: r.model, device_id: r.device_id, accounting };
+    const projected = displayCounters(row as Parameters<typeof displayCounters>[0]);
     mockDbRead.getDeviceUsageBundle.mockResolvedValue({
-      summary: [{ ...row, alias: null, first_seen: r.hour_start, last_seen: r.hour_start,
-        sources: r.source, models: r.model }],
+      summary: [{ ...r.basis, display: projected, device_id: r.device_id, alias: null,
+        first_seen: r.hour_start, last_seen: r.hour_start, sources: r.source, models: r.model }],
       costDetails: [row],
-      timeline: [{ ...row, date: "2026-09-01" }],
+      timeline: [{ ...r.basis, display: projected, device_id: r.device_id, date: "2026-09-01" }],
     });
 
     const lean = await (await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02", includeAccounting: "0" }))).json();
-    const projected = displayCounters(row as Parameters<typeof displayCounters>[0]);
 
     expect(projected.input_tokens).not.toBe(row.input_tokens); // the fixture is discriminating
     expect(lean.deviceDetails[0]).toMatchObject({
@@ -151,8 +139,11 @@ describe("GET /api/usage/by-device", () => {
       output_tokens: projected.output_tokens,
       total_tokens: projected.total_tokens,
     });
-    // And the drill-down agrees with the device row it belongs to.
-    expect(lean.deviceDetails[0].total_tokens).toBe(lean.devices[0].total_tokens);
+    expect(lean.deviceDetails[0]).not.toHaveProperty("accounting");
+    // And the drill-down agrees with the device row it belongs to, whose
+    // display split the Worker already computed.
+    expect(lean.devices[0].display).toEqual(projected);
+    expect(lean.devices[0].total_tokens).toBe(row.total_tokens);
   });
 
   it("keeps annotations only on the drill-down rows when includeAccounting=details", async () => {
@@ -163,11 +154,12 @@ describe("GET /api/usage/by-device", () => {
     const r = accountingFixture();
     const accounting = [{ status: "matched" as const, basis: r.basis, groups: [r.groups[0]!] }];
     const row = { ...r.basis, source: r.source, model: r.model, device_id: r.device_id, accounting };
+    const projected = displayCounters(row as Parameters<typeof displayCounters>[0]);
     mockDbRead.getDeviceUsageBundle.mockResolvedValue({
-      summary: [{ ...row, alias: null, first_seen: r.hour_start, last_seen: r.hour_start,
-        sources: r.source, models: r.model }],
+      summary: [{ ...r.basis, display: projected, device_id: r.device_id, alias: null,
+        first_seen: r.hour_start, last_seen: r.hour_start, sources: r.source, models: r.model }],
       costDetails: [row],
-      timeline: [{ ...row, date: "2026-09-01" }],
+      timeline: [{ ...r.basis, display: projected, device_id: r.device_id, date: "2026-09-01" }],
     });
 
     const res = await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02", includeAccounting: "details" }));
@@ -176,45 +168,8 @@ describe("GET /api/usage/by-device", () => {
     expect(body.deviceDetails[0].accounting).toBeDefined();
     expect(body.devices[0].accounting).toBeUndefined();
     expect(body.timeline[0].accounting).toBeUndefined();
-    // Pre-split counters match what the client would have derived.
-    const projected = displayCounters(row as Parameters<typeof displayCounters>[0]);
-    expect(body.devices[0].total_tokens).toBe(projected.total_tokens);
-    expect(body.timeline[0].total_tokens).toBe(projected.total_tokens);
-  });
-
-  it("asks the read Worker to project the per-device annotations instead of shipping them", async () => {
-    // The annotations are 99.9% of the payload in the modes that drop them, so
-    // the projection runs where the details are already read.
-    vi.mocked(resolveUser).mockResolvedValue({ userId: "u1", email: "test@example.com" });
-    mockDbRead.getDeviceUsageBundle.mockResolvedValue({ summary: [], costDetails: [], timeline: [] });
-
-    await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02", includeAccounting: "details" }));
-    expect(mockDbRead.getDeviceUsageBundle).toHaveBeenLastCalledWith(
-      "u1", expect.any(String), expect.any(String),
-      expect.objectContaining({ projectAccounting: true }));
-
-    await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02" }));
-    expect(mockDbRead.getDeviceUsageBundle).toHaveBeenLastCalledWith(
-      "u1", expect.any(String), expect.any(String),
-      expect.objectContaining({ projectAccounting: false }));
-  });
-
-  it("passes through counters the read Worker already projected", async () => {
-    vi.mocked(resolveUser).mockResolvedValue({ userId: "u1", email: "test@example.com" });
-    mockDbRead.getDeviceUsageBundle.mockResolvedValue({
-      summary: [{ device_id: "d1", alias: null, first_seen: "2026-09-01T00:00:00.000Z",
-        last_seen: "2026-09-01T00:00:00.000Z", input_tokens: 60, cached_input_tokens: 40, output_tokens: 50,
-        reasoning_output_tokens: 0, total_tokens: 150, sources: "claude-code", models: "m" }],
-      costDetails: [],
-      timeline: [{ date: "2026-09-01", device_id: "d1", input_tokens: 60,
-        cached_input_tokens: 40, output_tokens: 50, reasoning_output_tokens: 0, total_tokens: 150 }],
-    });
-
-    const body = await (await GET(makeGetRequest("/api/usage/by-device", { from: "2026-09-01", to: "2026-09-02", includeAccounting: "0" }))).json();
-    // displayCounters() is idempotent, so the route's fallback projection must
-    // leave an already-projected row exactly as the Worker sent it.
-    expect(body.devices[0]).toMatchObject({ input_tokens: 60, cached_input_tokens: 40, output_tokens: 50, total_tokens: 150 });
-    expect(body.timeline[0]).toMatchObject({ input_tokens: 60, cached_input_tokens: 40, output_tokens: 50, total_tokens: 150 });
+    expect(body.devices[0].display).toEqual(projected);
+    expect(body.timeline[0].display).toEqual(projected);
   });
 
   describe("authentication", () => {

@@ -4,6 +4,7 @@ import {
   type GetUsageRequest,
   type GetDeviceUsageBundleRequest,
   type GetHourlyProfileRequest,
+  type GetSessionUsageProfileRequest,
 } from "./usage";
 import type { D1Database } from "@cloudflare/workers-types";
 
@@ -182,8 +183,17 @@ describe("usage RPC handlers", () => {
       expect(bindArgs).toContain("dev-1");
     });
 
-    it("skips the accounting join and the group-by split when includeAccounting is false", async () => {
-      db.all.mockResolvedValue({ results: [] });
+    it("returns the display projection without the annotations when includeAccounting is false", async () => {
+      const basis = { input_tokens: 300, cached_input_tokens: 600, output_tokens: 90, reasoning_output_tokens: 10, total_tokens: 1000 };
+      const group = { basis, counts: { input_total_tokens: 900, cache_read_input_tokens: 500, cache_write_input_tokens: 100,
+          cache_write_5m_input_tokens: null, cache_write_1h_input_tokens: null, output_total_tokens: 100, reasoning_output_tokens: 10 },
+        origin: "codex", model: "m", provider: "openai", route: null, service_tier: null,
+        context_tokens_min: null, context_tokens_max: null, request_count: 1, quality: "reported",
+        reported_costs: [], diagnostics: [] };
+      db.all.mockResolvedValue({ results: [{
+        source: "codex", model: "m", hour_start: "2026-04-01T10:00:00.000Z", ...basis, accounting_count: 1,
+        accounting_json: JSON.stringify([{ status: "matched", basis, groups: [group] }]),
+      }] });
       const request: GetUsageRequest = {
         method: "usage.get",
         userId: "u1",
@@ -192,11 +202,15 @@ describe("usage RPC handlers", () => {
         includeAccounting: false,
       };
       const response = await handleUsageRpc(request, db);
-      expect(await response.json()).toEqual({ result: [] });
+      const body = await response.json() as { result: Array<Record<string, unknown>> };
+      expect(body.result[0]!.accounting).toBeUndefined();
+      expect(body.result[0]!.display).toEqual({ input_tokens: 400, cached_input_tokens: 500,
+        output_tokens: 90, reasoning_output_tokens: 10, total_tokens: 1000 });
+      // The details join is always read: the display projection is defined
+      // over the annotations, so the opt-out only changes what leaves here.
       const sqlCall = db.prepare.mock.calls.at(-1)?.[0] as string;
-      expect(sqlCall).not.toContain("accounting_json");
-      expect(sqlCall).not.toContain("usage_details");
-      expect(sqlCall).toContain("FROM usage_bases");
+      expect(sqlCall).toContain("accounting_json");
+      expect(sqlCall).toContain("usage_details");
       const bindArgs = db.bind.mock.calls.at(-1) as unknown[];
       expect(bindArgs).toEqual(["u1", "2026-04-01T00:00:00.000Z", "2026-04-02T00:00:00.000Z"]);
     });
@@ -624,6 +638,138 @@ describe("usage RPC handlers", () => {
           userId: "",
           fromDate: "2026-04-01T00:00:00.000Z",
           toDate: "2026-04-02T00:00:00.000Z",
+        },
+        db,
+      );
+      expect(response.status).toBe(400);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // usage.get (includeAccounting: false)
+  // -------------------------------------------------------------------------
+
+  describe("usage.get includeAccounting: false", () => {
+    it("omits per-row accounting when includeAccounting is false", async () => {
+      db.all.mockResolvedValue({
+        results: [
+          {
+            source: "claude-code",
+            model: "claude-sonnet-4",
+            hour_start: "2026-04-01",
+            input_tokens: 100,
+            cached_input_tokens: 0,
+            output_tokens: 50,
+            reasoning_output_tokens: 0,
+            total_tokens: 150,
+            accounting_json: JSON.stringify({
+              status: "pending",
+              basis: {
+                input_tokens: 100,
+                cached_input_tokens: 0,
+                output_tokens: 50,
+                reasoning_output_tokens: 0,
+                total_tokens: 150,
+              },
+              groups: [],
+            }),
+            accounting_count: 1,
+          },
+        ],
+      });
+      const response = await handleUsageRpc(
+        {
+          method: "usage.get",
+          userId: "u1",
+          fromDate: "2026-04-01T00:00:00.000Z",
+          toDate: "2026-04-02T00:00:00.000Z",
+          granularity: "day",
+          includeAccounting: false,
+        },
+        db,
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { result: Array<Record<string, unknown>> };
+      expect(body.result[0]).not.toHaveProperty("accounting");
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // usage.getSessionUsageProfile
+  // -------------------------------------------------------------------------
+
+  describe("usage.getSessionUsageProfile", () => {
+    it("returns batched summary and local half-hour slots", async () => {
+      const summaryRow = {
+        input_tokens: 1000,
+        cached_input_tokens: 200,
+        output_tokens: 500,
+        reasoning_output_tokens: 100,
+        total_tokens: 1800,
+      };
+      const slotRows = [
+        {
+          day_of_week: 1,
+          hour: 14,
+          is_half: 1,
+          hour_start: "2026-04-06T06:30:00.000Z",
+          total_tokens: 1800,
+        },
+      ];
+      db.batch.mockResolvedValue([{ results: [summaryRow] }, { results: slotRows }]);
+
+      const request: GetSessionUsageProfileRequest = {
+        method: "usage.getSessionUsageProfile",
+        userId: "u1",
+        fromDate: "2026-04-01T00:00:00.000Z",
+        toDate: "2026-04-08T00:00:00.000Z",
+        tzOffset: -480,
+      };
+      const response = await handleUsageRpc(request, db);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        result: { summary: summaryRow, slots: slotRows },
+      });
+      const slotsSql = db.prepare.mock.calls.at(-1)?.[0] as string;
+      expect(slotsSql).toContain("480 minutes");
+    });
+
+    it("falls back to zero summary and clamps invalid tzOffset", async () => {
+      db.batch.mockResolvedValue([{ results: [] }, { results: [] }]);
+      const response = await handleUsageRpc(
+        {
+          method: "usage.getSessionUsageProfile",
+          userId: "u1",
+          fromDate: "2026-04-01T00:00:00.000Z",
+          toDate: "2026-04-08T00:00:00.000Z",
+          tzOffset: 9999,
+        },
+        db,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        result: {
+          summary: {
+            input_tokens: 0,
+            cached_input_tokens: 0,
+            output_tokens: 0,
+            reasoning_output_tokens: 0,
+            total_tokens: 0,
+          },
+          slots: [],
+        },
+      });
+      const slotsSql = db.prepare.mock.calls.at(-1)?.[0] as string;
+      expect(slotsSql).not.toContain("minutes");
+    });
+
+    it("returns 400 when required params are missing", async () => {
+      const response = await handleUsageRpc(
+        {
+          method: "usage.getSessionUsageProfile",
+          userId: "",
+          fromDate: "2026-04-01T00:00:00.000Z",
+          toDate: "2026-04-08T00:00:00.000Z",
         },
         db,
       );

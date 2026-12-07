@@ -154,8 +154,8 @@ export async function GET(request: Request) {
       },
     );
 
-    // A month of sessions is ~2 MB of JSON; it goes out identity-encoded and
-    // the edge compresses it (see lib/json-response.ts).
+    // A month of sessions is ~2 MB of JSON; it goes out identity-encoded with
+    // a content ETag and the edge compresses it (see lib/json-response.ts).
     return jsonResponse(request, { records: rows, summary });
   } catch (err) {
     if (err instanceof UserNotFoundError) {
