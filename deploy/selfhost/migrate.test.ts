@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { splitStatements, applyMigrations, isDdlStatement, unsquashedSqlFiles, SQUASHED_MIGRATIONS } from "./migrate";
@@ -205,6 +206,20 @@ function makeFakeDb() {
 
 describe("applyMigrations", () => {
   const files = ["001-init.sql", "002-add-col.sql"];
+
+  it("reads the migration directory through the default fs implementations", async () => {
+    // verify-migrations calls applyMigrations without readDir/readFile; the
+    // ?? defaults are the only path that ever touches the real filesystem.
+    const dir = mkdtempSync(join(tmpdir(), "pew-migrate-defaults-"));
+    try {
+      writeFileSync(join(dir, "001-init.sql"), "CREATE TABLE t (a TEXT);");
+      const { db } = makeFakeDb();
+      const result = await applyMigrations({ db, dir, ddlExecutor: vi.fn().mockResolvedValue(undefined) });
+      expect(result.applied).toEqual(["001-init.sql"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("applies pending migrations in filename order", async () => {
     const { db, applied } = makeFakeDb();
