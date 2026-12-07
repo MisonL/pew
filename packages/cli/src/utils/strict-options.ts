@@ -35,6 +35,44 @@ export function unknownOptionKeys(
   return Object.keys(parsed).filter((key) => !BUILTIN_ARG_KEYS.has(key) && !known.has(key));
 }
 
+/**
+ * Flags passed before a subcommand. citty gives the whole raw argv to the
+ * root run, but only the subcommand parses the flags that follow its name:
+ * `pew --bogus status` used to run `status` with the typo silently ignored.
+ * The global `--dev` flag is honoured by isDevMode() on process.argv, so it
+ * stays valid here. Tokens after the first subcommand are left to that
+ * command's own check. A root-level flag that expects a value is skipped
+ * together with its value, so `--host status` is not mistaken for a bare
+ * `status` command.
+ */
+export function unknownRootArgs(
+  rawArgs: readonly string[],
+  subcommands: readonly string[],
+  valueFlags: readonly string[] = [],
+): string[] {
+  const known = new Set(subcommands);
+  const valueNames = new Set(valueFlags);
+  const unknown: string[] = [];
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const token = rawArgs[i] as string;
+    if (token === "--") break;
+    if (known.has(token)) break;
+    if (token === "--dev") continue;
+    if (!token.startsWith("-")) {
+      // Not a subcommand and not a flag: citty will report the unknown
+      // command itself; do not turn that into a duplicate option error.
+      continue;
+    }
+    const name = token.split("=", 1)[0] as string;
+    if (!valueNames.has(name)) {
+      unknown.push(name);
+      continue;
+    }
+    if (!token.includes("=") && i + 1 < rawArgs.length) i += 1;
+  }
+  return unknown;
+}
+
 /** Levenshtein distance, small strings only. */
 function editDistance(a: string, b: string): number {
   const prev = Array.from({ length: b.length + 1 }, (_, i) => i);

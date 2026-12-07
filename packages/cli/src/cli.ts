@@ -1,4 +1,5 @@
 import { isRetiredSource } from "./utils/retired-sources.js";
+import { unknownRootArgs } from "./utils/strict-options.js";
 import { defineCommand, showUsage, pc, readVersion, openBrowser } from "@nocoo/base-cli";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1140,6 +1141,30 @@ const updateCommand = defineCommand({
   },
 });
 
+// ---------------------------------------------------------------------------
+// Root-scope option checking
+// ---------------------------------------------------------------------------
+
+/**
+ * Every `--flag` that a subcommand declares as a value-taking string option,
+ * derived from the command tree in `main`. `unknownRootArgs` uses it to skip
+ * a flag's value when scanning tokens before the subcommand, so `--host
+ * status` is not read as a bare `status` command, and a new string option on
+ * any subcommand is covered without maintaining a second list.
+ */
+function collectedValueFlags(command: {
+  subCommands?: unknown;
+}): string[] {
+  const flags = new Set<string>();
+  const subs = command.subCommands as Record<string, { args?: Record<string, { type?: string }> }> | undefined;
+  for (const sub of Object.values(subs ?? {})) {
+    for (const [name, arg] of Object.entries(sub.args ?? {})) {
+      if (arg.type === "string") flags.add(`--${name.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`);
+    }
+  }
+  return [...flags];
+}
+
 export const main = defineCommand({
   meta: {
     name: "pew",
@@ -1163,6 +1188,17 @@ export const main = defineCommand({
     // but rawArgs will be non-empty (e.g. ["status"]) in that case.
     if (rawArgs.length === 0) {
       showUsage(main);
+      return;
+    }
+    // Flags before a subcommand never reach that subcommand's own strict
+    // check; this is the only place that sees them. `pew --bogus` with no
+    // subcommand at all also lands here instead of exiting 0 silently.
+    const unknown = unknownRootArgs(rawArgs, Object.keys(main.subCommands ?? {}), collectedValueFlags(main));
+    if (unknown.length > 0) {
+      log.error(
+        `Unknown option for 'pew': ${unknown.join(", ")}. Root-level flags before a command accept only --dev.`,
+      );
+      process.exitCode = 1;
     }
   },
 });
