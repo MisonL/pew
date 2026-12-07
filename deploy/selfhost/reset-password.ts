@@ -18,6 +18,7 @@
 import { randomBytes, scryptSync } from "node:crypto";
 import { resolveEnvBasicAuth } from "./basic-auth";
 import { createD1Adapter } from "./d1-adapter";
+import { rejectUnknownDirectArgs } from "./strict-argv";
 
 // Must match lib/credentials.ts's SCRYPT parameters and storage format so a
 // reset here produces a hash the web app's verifyPassword() accepts. The
@@ -176,7 +177,13 @@ export function reportFailure(error: unknown): void {
   process.exit(1);
 }
 
+const USAGE =
+  "usage: bun deploy/selfhost/reset-password.ts --email <email> (--password-stdin | --password <new-password>)";
+
 // Only run when invoked directly, so the module can be imported by tests.
-if (import.meta.main ?? process.argv[1]?.endsWith("reset-password.ts")) {
+// Plain `import.meta.main` (see migrate-cli): the argv fallback would fire
+// main() for any process whose argv[1] merely ends with this filename, and
+// unknown tokens are rejected instead of being silently ignored.
+if (import.meta.main && rejectUnknownDirectArgs("reset-password", process.argv.slice(2), { valueFlags: ["--email", "--password"], booleanFlags: ["--password-stdin"] }, USAGE)) {
   main().catch(reportFailure);
 }

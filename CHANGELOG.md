@@ -28,6 +28,16 @@
     position" from a loud error into a silent drop. Unknown-command
     reports stay citty's, and flags after the subcommand keep going
     through that command's own check.
+  - The selfhost operator scripts reject argv they do not understand.
+    `verify-migrations.ts --base-urll X` used to fall back to the
+    built-in default URL — silently verifying a different instance than
+    the one named — and a positional URL was dropped the same way;
+    `reset-password.ts` ignored unknown flags. Both guards now validate
+    argv ahead of main(), name each unexpected token with a usage line
+    and exit before any connection is attempted. Their direct-run
+    guards also use plain `import.meta.main`: the `??` argv-suffix
+    fallback never fired on Node 24+ and could run main() for any
+    process whose argv[1] merely ended with the script's filename.
   - The selfhost runtime files joined the global 95% coverage gate.
     `deploy/selfhost/**/*.ts` sat outside the threshold at 77.6 / 69.9
     / 75.9 / 77.8; `verify-migrations` and `reset-password` now export

@@ -15,6 +15,7 @@ import { createD1Adapter } from "./d1-adapter";
 import { createRqliteDdlExecutor } from "./rqlite-client";
 import { resolveEnvBasicAuth } from "./basic-auth";
 import { applyMigrations, unsquashedSqlFiles } from "./migrate";
+import { rejectUnknownDirectArgs } from "./strict-argv";
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../scripts/migrations");
 
@@ -196,7 +197,13 @@ export function reportFailure(error: unknown): void {
   process.exit(1);
 }
 
+const USAGE = "usage: bun deploy/selfhost/verify-migrations.ts [--base-url http://127.0.0.1:14001]";
+
 // Only run when invoked directly, so the module can be imported by tests.
-if (import.meta.main ?? process.argv[1]?.endsWith("verify-migrations.ts")) {
+// Plain `import.meta.main`: `??` never falls through on an explicit false,
+// and the argv fallback would fire main() for any process whose argv[1]
+// merely ends with this filename. Unknown tokens are rejected instead of
+// silently verifying the built-in default instance.
+if (import.meta.main && rejectUnknownDirectArgs("verify-migrations", process.argv.slice(2), { valueFlags: ["--base-url"] }, USAGE)) {
   main().catch(reportFailure);
 }
