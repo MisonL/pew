@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineCommand } from "@nocoo/base-cli";
-import { enforceKnownOptions, unknownOptionKeys, withStrictOptions } from "./strict-options.js";
+import { enforceKnownOptions, unknownOptionKeys, unknownRootArgs, withStrictOptions } from "./strict-options.js";
 
 describe("unknownOptionKeys", () => {
   it("names flags that the command did not declare", () => {
@@ -23,6 +23,40 @@ describe("unknownOptionKeys", () => {
 
   it("treats every key as unknown when the command declares no options", () => {
     expect(unknownOptionKeys(undefined, { _: [], force: true })).toEqual(["force"]);
+  });
+});
+
+describe("unknownRootArgs", () => {
+  it("flags a flag given before the subcommand — citty leaves it to the root run", () => {
+    expect(unknownRootArgs(["--bogus", "status"], ["status"])).toEqual(["--bogus"]);
+  });
+
+  it("flags a bare unknown flag", () => {
+    expect(unknownRootArgs(["--bogus"], [])).toEqual(["--bogus"]);
+  });
+
+  it("accepts the global --dev flag and all known subcommands", () => {
+    expect(unknownRootArgs(["--dev", "status"], ["status"])).toEqual([]);
+    expect(unknownRootArgs(["sync", "--host", "http://x"], ["sync"])).toEqual([]);
+  });
+
+  it("ignores a flag after the subcommand — the subcommand's own check owns it", () => {
+    expect(unknownRootArgs(["status", "--bogus"], ["status"])).toEqual([]);
+  });
+
+  it("does not mistake an option's value for a subcommand", () => {
+    // The caller supplies the value-flag list from the subcommand declarations.
+    expect(unknownRootArgs(["--host", "status"], ["sync"], ["--host"])).toEqual([]);
+    expect(unknownRootArgs(["--host=http://x", "status"], ["sync"], ["--host"])).toEqual([]);
+  });
+
+  it("stops at -- and reports several unknown flags together", () => {
+    expect(unknownRootArgs(["--x", "--y", "status"], ["status"])).toEqual(["--x", "--y"]);
+    expect(unknownRootArgs(["--x", "--", "--y", "status"], ["status"])).toEqual(["--x"]);
+  });
+
+  it("passes a bare invocation with no flags", () => {
+    expect(unknownRootArgs([], ["status"])).toEqual([]);
   });
 });
 
