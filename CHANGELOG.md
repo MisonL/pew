@@ -38,6 +38,18 @@
     guards also use plain `import.meta.main`: the `??` argv-suffix
     fallback never fired on Node 24+ and could run main() for any
     process whose argv[1] merely ended with the script's filename.
+  - Bare positional arguments are rejected at subcommand scope. No pew
+    subcommand takes positional arguments, and citty silently parked
+    any stray token: `pew status extra` exited 0, `pew reset extra`
+    cleared state, and `pew sync --upload false` reached the run with
+    `upload: true` and "false" dropped as an ignored positional — the
+    request was the opposite of what executed. The subcommand check now
+    fails on any token beyond a command's declared positional slots,
+    quoting each stray token; when a true/false token trails a boolean
+    flag it names the inline forms (`--upload=false`, `--no-upload`).
+    The generated Codex hook forwards the tool's event JSON as a
+    trailing argument, so `pew notify` declares exactly one optional
+    positional slot for it — a second bare token still fails.
   - The selfhost runtime files joined the global 95% coverage gate.
     `deploy/selfhost/**/*.ts` sat outside the threshold at 77.6 / 69.9
     / 75.9 / 77.8; `verify-migrations` and `reset-password` now export

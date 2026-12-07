@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineCommand } from "@nocoo/base-cli";
-import { enforceKnownOptions, enforceRootArgs, unknownOptionKeys, unknownRootArgs, withStrictOptions } from "./strict-options.js";
+import {
+  enforceKnownOptions,
+  enforceRootArgs,
+  strayPositionals,
+  unknownOptionKeys,
+  unknownRootArgs,
+  withStrictOptions,
+} from "./strict-options.js";
 
 describe("unknownOptionKeys", () => {
   it("names flags that the command did not declare", () => {
@@ -63,6 +70,43 @@ describe("unknownRootArgs", () => {
   it("passes a bare invocation with no flags", () => {
     expect(unknownRootArgs([], ["status"])).toEqual([]);
   });
+
+  it("leaves a bare unknown token to citty's own unknown-command report", () => {
+    // `pew bogus status` already fails loudly; a duplicate option error here
+    // would only add noise.
+    expect(unknownRootArgs(["bogus", "status"], ["status"])).toEqual([]);
+  });
+});
+
+describe("strayPositionals", () => {
+  const statusLike = defineCommand({ meta: { name: "status" }, run() {} });
+
+  it("reports a bare token the command was never given a slot for", () => {
+    // `pew status extra` exited 0 with the token silently dropped.
+    expect(strayPositionals(statusLike, { _: ["extra"] })).toEqual(["extra"]);
+  });
+
+  it("reports the value a boolean flag did not swallow", () => {
+    // `pew sync --upload false` reaches the run as { upload: true, _: ["false"] }:
+    // the user asked to disable upload and the command uploads anyway.
+    const syncLike = defineCommand({ meta: { name: "sync" }, args: { upload: { type: "boolean" } }, run() {} });
+    expect(strayPositionals(syncLike, { _: ["false"], upload: true })).toEqual(["false"]);
+  });
+
+  it("returns nothing for a clean invocation or a missing positional list", () => {
+    expect(strayPositionals(statusLike, { _: [] })).toEqual([]);
+    expect(strayPositionals(statusLike, {})).toEqual([]);
+  });
+
+  it("leaves the slots a declared positional argument fills alone", () => {
+    const positional = defineCommand({
+      meta: { name: "x" },
+      args: { target: { type: "positional" } },
+      run() {},
+    });
+    expect(strayPositionals(positional, { _: ["one"] })).toEqual([]);
+    expect(strayPositionals(positional, { _: ["one", "two"] })).toEqual(["two"]);
+  });
 });
 
 describe("enforceKnownOptions", () => {
@@ -98,6 +142,70 @@ describe("enforceKnownOptions", () => {
     const reset = defineCommand({ meta: { name: "reset" }, run() {} });
     expect(enforceKnownOptions(reset, { _: [], force: true })).toBe(false);
     expect(log.mock.calls.flat().map(String).join(" ")).toContain("takes no options");
+  });
+
+  it("fails a bare positional instead of running the command", () => {
+    // `pew reset extra` used to clear state and exit 0; no subcommand
+    // declares positional arguments, so a bare token is always a mistake.
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const reset = defineCommand({ meta: { name: "reset" }, run() {} });
+    expect(enforceKnownOptions(reset, { _: ["extra"] })).toBe(false);
+    expect(process.exitCode).toBe(1);
+    const text = log.mock.calls.flat().map(String).join(" ");
+    expect(text).toContain("Unexpected argument for 'reset'");
+    expect(text).toContain('"extra"');
+    expect(text).toContain("no positional arguments");
+  });
+
+  it("explains the inline form when a boolean was given a separate value", () => {
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const sync = defineCommand({
+      meta: { name: "sync" },
+      args: { upload: { type: "boolean" }, dev: { type: "boolean" } },
+      run() {},
+    });
+    expect(enforceKnownOptions(sync, { _: ["false"], upload: true, dev: false })).toBe(false);
+    const text = log.mock.calls.flat().map(String).join(" ");
+    expect(text).toContain('"false"');
+    expect(text).toContain("--upload=false");
+    expect(text).toContain("--no-upload");
+  });
+
+  it("hints the first boolean when none of them is set", () => {
+    // No boolean is true, so there is no flag to prefer; name the first one
+    // rather than going silent — the token is still a misplaced value.
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const cmd = defineCommand({
+      meta: { name: "sync" },
+      args: { upload: { type: "boolean" }, dev: { type: "boolean" } },
+      run() {},
+    });
+    expect(enforceKnownOptions(cmd, { _: ["true"], upload: false, dev: false })).toBe(false);
+    const text = log.mock.calls.flat().map(String).join(" ");
+    expect(text).toContain("--upload=false");
+  });
+
+  it("skips the boolean hint when the command declares no boolean", () => {
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const cmd = defineCommand({ meta: { name: "sync" }, args: { host: { type: "string" } }, run() {} });
+    expect(enforceKnownOptions(cmd, { _: ["false"], host: "http://x" })).toBe(false);
+    const text = log.mock.calls.flat().map(String).join(" ");
+    expect(text).toContain('"false"');
+    expect(text).not.toContain("--no-");
+  });
+
+  it("skips the boolean hint when the command declares no args at all", () => {
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const reset = defineCommand({ meta: { name: "reset" }, run() {} });
+    expect(enforceKnownOptions(reset, { _: ["true"] })).toBe(false);
+    expect(log.mock.calls.flat().map(String).join(" ")).not.toContain("--no-");
+  });
+
+  it("falls back to a generic name when meta carries none", () => {
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const cmd = { meta: {}, args: {}, run() {} } as never;
+    expect(enforceKnownOptions(cmd, { _: ["extra"] })).toBe(false);
+    expect(log.mock.calls.flat().map(String).join(" ")).toContain("Unexpected argument for 'command'");
   });
 });
 
@@ -165,6 +273,27 @@ describe("withStrictOptions", () => {
     await cmd.run!({ args: { _: [], dev: true } } as never);
     expect(ran).toHaveBeenCalledOnce();
     expect(process.exitCode).toBe(0);
+  });
+
+  it("does not run the command when it received a bare positional", async () => {
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const ran = vi.fn();
+    const cmd = wrapAsSub(defineCommand({ meta: { name: "reset" }, run: ran }));
+    await cmd.run!({ args: { _: ["all"] } } as never);
+    expect(ran).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("leaves a command without a run untouched", () => {
+    // A pure container of subcommands has nothing to guard; wrapping it
+    // would only exist to be bypassed.
+    const main = withStrictOptions(defineCommand({
+      meta: { name: "pew" },
+      subCommands: { group: defineCommand({ meta: { name: "group" } }) },
+      run() {},
+    }));
+    const group = (main.subCommands as Record<string, { run?: unknown }>).group;
+    expect(group.run).toBeUndefined();
   });
 
   it("wraps subcommands too", async () => {
