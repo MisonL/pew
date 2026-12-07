@@ -6,7 +6,7 @@
 import { readVersion } from "@nocoo/base-cli";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { main } from "../cli.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -39,6 +39,29 @@ describe("CLI main command", () => {
   it("should have exactly 10 subcommands", () => {
     const names = Object.keys(main.subCommands!);
     expect(names).toHaveLength(10);
+  });
+});
+
+describe("notify hook contract", () => {
+  // The generated notify handler forwards whatever the AI tool appended to
+  // its command line (`codex-notifier.ts` documents the shape as
+  // [runtime, notifyPath, --source=codex, ...]); Codex appends one JSON event
+  // argument. withStrictOptions rejects bare positionals on every command, so
+  // notify must declare that slot or the hook would stop syncing on Codex.
+  it("accepts the tool payload token the handler forwards", async () => {
+    const { enforceKnownOptions } = await import("../utils/strict-options.js");
+    const notify = main.subCommands!.notify as Parameters<typeof enforceKnownOptions>[0];
+    expect(enforceKnownOptions(notify, { _: ['{"type":"agent-turn-complete"}'], source: "codex" })).toBe(true);
+  });
+
+  it("still rejects a second bare token, so a real typo stays loud", async () => {
+    const { enforceKnownOptions } = await import("../utils/strict-options.js");
+    const notify = main.subCommands!.notify as Parameters<typeof enforceKnownOptions>[0];
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(enforceKnownOptions(notify, { _: ['{"type":"x"}', "extra"], source: "codex" })).toBe(false);
+    expect(log.mock.calls.flat().map(String).join(" ")).toContain("Unexpected argument");
+    vi.restoreAllMocks();
+    process.exitCode = 0;
   });
 });
 

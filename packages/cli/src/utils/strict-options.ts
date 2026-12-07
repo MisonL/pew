@@ -128,8 +128,33 @@ function commandName(meta: unknown): string {
   return "command";
 }
 
+/** Positional arguments a command declares; citty consumes the leading slots. */
+function positionalSlots(command: Pick<CommandDef, "args">): number {
+  return Object.values((command.args ?? {}) as Record<string, { type?: string }>).filter(
+    (def) => def?.type === "positional",
+  ).length;
+}
+
 /**
- * Fail the current command when it received an option it never declared.
+ * Bare tokens the command has no slot for. No pew subcommand declares
+ * positional arguments, and citty silently drops the leftovers: `pew reset
+ * extra` cleared state, and `pew sync --upload false` reached the run as
+ * upload=true with "false" parked here — a boolean flag does not swallow a
+ * separate value, so the request was the opposite of what the command did.
+ */
+export function strayPositionals(
+  command: Pick<CommandDef, "args">,
+  parsed: Readonly<Record<string, unknown>>,
+): string[] {
+  const raw = parsed._;
+  if (!Array.isArray(raw)) return [];
+  const tokens = raw.filter((token): token is string => typeof token === "string");
+  return tokens.slice(positionalSlots(command));
+}
+
+/**
+ * Fails the current command when it received an option it never declared
+ * or a bare token it has no positional slot for.
  * Returns false (and sets the exit code) when the invocation must not run.
  */
 export function enforceKnownOptions(
@@ -137,22 +162,53 @@ export function enforceKnownOptions(
   parsed: Readonly<Record<string, unknown>>,
 ): boolean {
   const unknown = unknownOptionKeys(command.args as Record<string, unknown> | undefined, parsed);
-  if (unknown.length === 0) return true;
+  const stray = strayPositionals(command, parsed);
+  if (unknown.length === 0 && stray.length === 0) return true;
 
   const valid = Object.keys(command.args ?? {}).map(kebab);
   const name = commandName(command.meta);
-  const named = unknown.map((key) => {
-    const suggestion = closestMatch(key, valid);
-    return suggestion === undefined ? `--${key}` : `--${key} (did you mean --${suggestion}?)`;
-  });
-  log.error(
-    `Unknown option for '${name}': ${named.join(", ")}. ` +
-      (valid.length > 0
+  const sentences: string[] = [];
+  if (unknown.length > 0) {
+    const named = unknown.map((key) => {
+      const suggestion = closestMatch(key, valid);
+      return suggestion === undefined ? `--${key}` : `--${key} (did you mean --${suggestion}?)`;
+    });
+    sentences.push(`Unknown option for '${name}': ${named.join(", ")}.`);
+  }
+  if (stray.length > 0) {
+    const quoted = stray.map((token) => JSON.stringify(token)).join(", ");
+    sentences.push(`Unexpected argument for '${name}': ${quoted}. This command takes no positional arguments${booleanValueHint(command, parsed, stray)}.`);
+  }
+  if (unknown.length > 0) {
+    sentences.push(
+      valid.length > 0
         ? `Valid options: ${valid.map((option) => `--${option}`).join(", ")}.`
-        : "This command takes no options."),
-  );
+        : "This command takes no options.",
+    );
+  }
+  log.error(sentences.join(" "));
   process.exitCode = 1;
   return false;
+}
+
+/**
+ * When the stray token reads like the value of a boolean flag (`--upload
+ * false`), say where it belongs. Prefers the boolean actually set true in
+ * this invocation — the one the user was most likely extending.
+ */
+function booleanValueHint(
+  command: Pick<CommandDef, "args">,
+  parsed: Readonly<Record<string, unknown>>,
+  stray: readonly string[],
+): string {
+  if (!stray.some((token) => token === "true" || token === "false")) return "";
+  const booleans = Object.entries((command.args ?? {}) as Record<string, { type?: string }>).filter(
+    ([, def]) => def?.type === "boolean",
+  );
+  if (booleans.length === 0) return "";
+  const active = booleans.find(([key]) => parsed[key] === true || parsed[kebab(key)] === true);
+  const flag = kebab((active ?? booleans[0])[0]);
+  return ` — a boolean flag's value goes inline (--${flag}=false) or negated (--no-${flag}), not as a separate token`;
 }
 
 /**

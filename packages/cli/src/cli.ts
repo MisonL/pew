@@ -720,6 +720,11 @@ const notifyCommand = defineCommand({
         "Internal: epoch ms (from notify.cjs handler); worker sleeps until this instant before entering coordinatedSync — see doc 45 §4.4",
       required: false,
     },
+    payload: {
+      type: "positional",
+      description: "Internal: the event JSON the AI tool appended to the hook command; not read",
+      required: false,
+    },
   },
   async run({ args }) {
     if (!args.source || !isSource(args.source)) {
