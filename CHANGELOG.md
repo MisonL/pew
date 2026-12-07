@@ -14,14 +14,20 @@
     and kebab-case spellings (citty emits both), and citty's
     parent-run-after-subcommand behavior is left untouched so the
     error is printed once, not once per level.
-  - The same check now covers the root scope. citty hands the subcommand
-    only the tokens after its own name, so `pew --bogus status` ran
-    `status` with the flag silently dropped, and a bare `pew --bogus`
-    exited 0 with no output at all. The root run now rejects unknown
-    flags before a command (only the global `--dev` is valid there) and
-    on a bare invocation, while still showing usage for `pew`, letting
-    citty own unknown-command reports, and leaving each subcommand's own
-    option check unchanged.
+  - The same check now covers the root scope, ahead of anything running.
+    citty hands the subcommand only the tokens after its own name, so
+    `pew --bogus status` ran `status` with the flag silently dropped, a
+    bare `pew --bogus` matched no subcommand and exited 0 with no
+    output, and `pew --code login` opened the interactive browser flow
+    before the typo could be noticed. The bin entry now scans argv
+    before runMain and exits 1 naming each unknown root flag; only the
+    global --dev and citty's own --help/-h/--version/-v are valid
+    there. Value-taking flag names (`--host status`) are rejected too:
+    citty cannot deliver a pre-subcommand flag or its value to the
+    subcommand, so allowing the name would turn "flag in the wrong
+    position" from a loud error into a silent drop. Unknown-command
+    reports stay citty's, and flags after the subcommand keep going
+    through that command's own check.
   - The selfhost runtime files joined the global 95% coverage gate.
     `deploy/selfhost/**/*.ts` sat outside the threshold at 77.6 / 69.9
     / 75.9 / 77.8; `verify-migrations` and `reset-password` now export

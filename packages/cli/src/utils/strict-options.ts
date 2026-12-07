@@ -35,42 +35,56 @@ export function unknownOptionKeys(
   return Object.keys(parsed).filter((key) => !BUILTIN_ARG_KEYS.has(key) && !known.has(key));
 }
 
+/** Flags that are valid at root scope: the global --dev plus citty's builtins. */
+const ROOT_KNOWN_FLAGS = new Set(["--dev", "--help", "-h", "--version", "-v"]);
+
 /**
  * Flags passed before a subcommand. citty gives the whole raw argv to the
  * root run, but only the subcommand parses the flags that follow its name:
  * `pew --bogus status` used to run `status` with the typo silently ignored.
  * The global `--dev` flag is honoured by isDevMode() on process.argv, so it
- * stays valid here. Tokens after the first subcommand are left to that
- * command's own check. A root-level flag that expects a value is skipped
- * together with its value, so `--host status` is not mistaken for a bare
- * `status` command.
+ * stays valid here; --help/-h/--version/-v are citty's own builtins. Tokens
+ * after the first subcommand are left to that command's own check.
+ *
+ * Every other flag is rejected at root scope, including names that some
+ * subcommand declares (`--host status`, `--code login`): citty cannot deliver
+ * a pre-subcommand flag or its value to the subcommand, so allowing the name
+ * would only downgrade "flag in the wrong position" from a loud unknown
+ * command to a silent drop. (`--host URL login` already fails loudly today —
+ * citty takes the URL as the first positional and reports an unknown command.)
  */
-export function unknownRootArgs(
-  rawArgs: readonly string[],
-  subcommands: readonly string[],
-  valueFlags: readonly string[] = [],
-): string[] {
+export function unknownRootArgs(rawArgs: readonly string[], subcommands: readonly string[]): string[] {
   const known = new Set(subcommands);
-  const valueNames = new Set(valueFlags);
   const unknown: string[] = [];
-  for (let i = 0; i < rawArgs.length; i += 1) {
-    const token = rawArgs[i] as string;
+  for (const token of rawArgs) {
     if (token === "--") break;
     if (known.has(token)) break;
-    if (token === "--dev") continue;
+    if (ROOT_KNOWN_FLAGS.has(token)) continue;
     if (!token.startsWith("-")) {
       // Not a subcommand and not a flag: citty will report the unknown
       // command itself; do not turn that into a duplicate option error.
       continue;
     }
-    const name = token.split("=", 1)[0] as string;
-    if (!valueNames.has(name)) {
-      unknown.push(name);
-      continue;
-    }
-    if (!token.includes("=") && i + 1 < rawArgs.length) i += 1;
+    unknown.push(token.split("=", 1)[0] as string);
   }
   return unknown;
+}
+
+/**
+ * Fail a root-level invocation that carries unknown flags, before any
+ * command runs. Called from bin.ts ahead of runMain: the root run() is only
+ * invoked after a subcommand finishes, which would let `pew --code login`
+ * start the interactive browser flow before the typo is reported. Returns
+ * false (and sets the exit code) when the invocation must not proceed.
+ */
+export function enforceRootArgs(rawArgs: readonly string[], subcommands: readonly string[]): boolean {
+  const unknown = unknownRootArgs(rawArgs, subcommands);
+  if (unknown.length === 0) return true;
+  log.error(
+    `Unknown option for 'pew': ${unknown.join(", ")}. Root-level flags before a command accept only --dev.`,
+  );
+  process.exitCode = 1;
+  return false;
 }
 
 /** Levenshtein distance, small strings only. */

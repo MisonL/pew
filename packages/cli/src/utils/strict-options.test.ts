@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineCommand } from "@nocoo/base-cli";
-import { enforceKnownOptions, unknownOptionKeys, unknownRootArgs, withStrictOptions } from "./strict-options.js";
+import { enforceKnownOptions, enforceRootArgs, unknownOptionKeys, unknownRootArgs, withStrictOptions } from "./strict-options.js";
 
 describe("unknownOptionKeys", () => {
   it("names flags that the command did not declare", () => {
@@ -35,8 +35,10 @@ describe("unknownRootArgs", () => {
     expect(unknownRootArgs(["--bogus"], [])).toEqual(["--bogus"]);
   });
 
-  it("accepts the global --dev flag and all known subcommands", () => {
+  it("accepts the global --dev flag, citty builtins and known subcommands", () => {
     expect(unknownRootArgs(["--dev", "status"], ["status"])).toEqual([]);
+    expect(unknownRootArgs(["--help"], ["status"])).toEqual([]);
+    expect(unknownRootArgs(["-v"], ["status"])).toEqual([]);
     expect(unknownRootArgs(["sync", "--host", "http://x"], ["sync"])).toEqual([]);
   });
 
@@ -44,10 +46,13 @@ describe("unknownRootArgs", () => {
     expect(unknownRootArgs(["status", "--bogus"], ["status"])).toEqual([]);
   });
 
-  it("does not mistake an option's value for a subcommand", () => {
-    // The caller supplies the value-flag list from the subcommand declarations.
-    expect(unknownRootArgs(["--host", "status"], ["sync"], ["--host"])).toEqual([]);
-    expect(unknownRootArgs(["--host=http://x", "status"], ["sync"], ["--host"])).toEqual([]);
+  it("rejects a value-flag name before the subcommand too", () => {
+    // citty cannot deliver a pre-subcommand flag or its value to the
+    // subcommand, so `--host status` / `--code login` would silently drop
+    // the flag; the value-carrying form already fails as an unknown command.
+    expect(unknownRootArgs(["--host", "status"], ["status"])).toEqual(["--host"]);
+    expect(unknownRootArgs(["--code", "login"], ["login"])).toEqual(["--code"]);
+    expect(unknownRootArgs(["--host=http://x", "status"], ["status"])).toEqual(["--host"]);
   });
 
   it("stops at -- and reports several unknown flags together", () => {
@@ -93,6 +98,31 @@ describe("enforceKnownOptions", () => {
     const reset = defineCommand({ meta: { name: "reset" }, run() {} });
     expect(enforceKnownOptions(reset, { _: [], force: true })).toBe(false);
     expect(log.mock.calls.flat().map(String).join(" ")).toContain("takes no options");
+  });
+});
+
+describe("enforceRootArgs", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = 0;
+  });
+
+  it("passes builtins and --dev without touching the exit code", () => {
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(enforceRootArgs(["--help"], ["status"])).toBe(true);
+    expect(enforceRootArgs(["--dev", "status"], ["status"])).toBe(true);
+    expect(log).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(0);
+  });
+
+  it("fails an unknown root flag before any command runs", () => {
+    // Called from bin.ts ahead of runMain: `pew --code login` must not open
+    // the browser flow first and report the typo only when login exits.
+    const log = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(enforceRootArgs(["--code", "login"], ["login"])).toBe(false);
+    expect(process.exitCode).toBe(1);
+    const text = log.mock.calls.flat().map(String).join(" ");
+    expect(text).toContain("Unknown option for 'pew': --code");
   });
 });
 
