@@ -24,6 +24,23 @@ jobs:
       pre-command: bun run build
       command: bun run test:l1-gate
 
+  runner-integration:
+    name: "E2E Runner Integration"
+    # The real-runner cases are excluded from the default unit suite (they
+    # spawn a full `next dev` and dominated the L1 lane); this job is what
+    # keeps them executing rather than deleted.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: nocoo/base-ci/.github/workflows/test-job.yml@1ea10ecab22b72512399485391603fe03a161016  # v2026.12
+    with:
+      runtime-version: "1.4.4"
+      install-policy: blocked
+      # Per-case budgets are 90s + 1200s + 1200s; this timeout covers the
+      # pathological case where every one of them wedges until its own hang
+      # detector fires, plus install and build.
+      timeout-minutes: 60
+      pre-command: bun run build
+      command: bun run test:runner-integration
+
   quality:
     uses: nocoo/base-ci/.github/workflows/quality.yml@1ea10ecab22b72512399485391603fe03a161016  # v2026.12
     with:

@@ -130,7 +130,7 @@ export async function applyPasswordReset(
   }
 }
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const email = parseArg(argv, "--email");
   // Prefer the env/stdin channel over argv: a password on the command line
@@ -170,10 +170,13 @@ async function main(): Promise<void> {
   console.log(`password updated for ${email} (${existing.id}); the CLI api key was revoked, run \`pew login\` again`);
 }
 
+/** Report a failed direct run and exit non-zero for the operator's shell. */
+export function reportFailure(error: unknown): void {
+  console.error("reset-password failed:", error);
+  process.exit(1);
+}
+
 // Only run when invoked directly, so the module can be imported by tests.
 if (import.meta.main ?? process.argv[1]?.endsWith("reset-password.ts")) {
-  main().catch((error: unknown) => {
-    console.error("reset-password failed:", error);
-    process.exit(1);
-  });
+  main().catch(reportFailure);
 }

@@ -34,6 +34,12 @@ export default defineConfig({
       "**/.next/**",
       "**/__tests__/e2e/**",
       "**/e2e/**",
+      // Real-runner integrations: these spawn scripts/run-e2e.ts as a real
+      // child (one boots a full `next dev`) and measured 99–305 s alone on
+      // an idle machine — they dominated the whole L1 lane. They keep
+      // running in CI through their own job (bun run test:runner-integration,
+      // vitest.runner.config.ts), not by being skipped.
+      "scripts/__tests__/e2e-runner-integration.test.ts",
     ],
     coverage: {
       provider: "v8",
@@ -41,13 +47,12 @@ export default defineConfig({
       // wall-clock by avoiding the legacy source-map-based remap path.
       experimentalAstAwareRemapping: true,
       reporter: ["text", "html", "json-summary"],
-      // deploy/selfhost/**/*.ts is measured but deliberately NOT part of the
-      // threshold: its runners and adapters sit at 77.6 / 69.9 / 75.9 / 77.8
-      // (measured 2026-12-06, round 70) and pulling them under the 95 gate
-      // would require a dedicated test push. They still run through the
-      // ordinary unit suite (deploy/**/*.test.ts is collected); closing the
-      // gap is recorded work, not a silent exclusion.
-      include: ["packages/*/src/**/*.ts"],
+      // deploy/selfhost/**/*.ts is part of the threshold. Until round 71 it
+      // sat outside it (77.6 / 69.9 / 75.9 / 77.8, round 70 measurement);
+      // the gap was closed with main()-level tests for verify-migrations and
+      // reset-password plus adapter/edge-case batteries. The five
+      // module-load entry points are exempted by explicit path below.
+      include: ["packages/*/src/**/*.ts", "deploy/selfhost/**/*.ts"],
       exclude: [
         "**/*.test.ts",
         "**/*.test.tsx",
@@ -69,6 +74,19 @@ export default defineConfig({
         // constant in some future types.ts is not silently exempted:
         // packages/core/src/types.ts stays IN coverage because it exports
         // ACCOUNTING_SCHEMA_VERSION.
+        // ---------------------------------------------------------------------------
+        // deploy/selfhost service entry points — the module itself wires
+        // process.env into the adapters and starts a server/process on import
+        // (same class as packages/cli/src/cli.ts and bin.ts above). They are
+        // exercised by the compose flow (migrate, health checks, upgrade.sh)
+        // rather than unit tests; the handlers and adapters they assemble stay
+        // in coverage.
+        // ---------------------------------------------------------------------------
+        "deploy/selfhost/server-ingest.ts",
+        "deploy/selfhost/server-read.ts",
+        "deploy/selfhost/server-scheduler.ts",
+        "deploy/selfhost/server-d1-http.ts",
+        "deploy/selfhost/migrate-cli.ts",
         "packages/cli/src/drivers/types.ts",
         "packages/worker-read/src/sync/types.ts",
         // Pure type-definition siblings extracted from large RPC handler files

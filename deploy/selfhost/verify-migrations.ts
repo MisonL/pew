@@ -110,7 +110,7 @@ function arg(name: string): string | undefined {
   return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const baseUrl = arg("base-url") ?? "http://127.0.0.1:14001";
   const basicAuth = resolveEnvBasicAuth();
   const db = createD1Adapter({ baseUrl, token: "", ...(basicAuth ? { basicAuth } : {}) });
@@ -190,10 +190,13 @@ async function main(): Promise<void> {
   console.log("migration verification PASSED");
 }
 
+/** Report a failed direct run and exit non-zero for the upgrade script. */
+export function reportFailure(error: unknown): void {
+  console.error("migration verification FAILED:", error);
+  process.exit(1);
+}
+
 // Only run when invoked directly, so the module can be imported by tests.
 if (import.meta.main ?? process.argv[1]?.endsWith("verify-migrations.ts")) {
-  main().catch((error: unknown) => {
-    console.error("migration verification FAILED:", error);
-    process.exit(1);
-  });
+  main().catch(reportFailure);
 }
