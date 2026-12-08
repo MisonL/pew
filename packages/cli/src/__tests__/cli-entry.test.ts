@@ -20,10 +20,10 @@ const executeSyncMock = vi.hoisted(() =>
       hermes: 0, antigravity: 0, workbuddy: 0,
     },
     dbsScanned: { opencode: 0, hermes: 0, antigravity: 0 },
+    parseFailures: 0,
   })),
 );
-const executeSessionSyncMock = vi.hoisted(() =>
-  vi.fn(async () => ({
+const executeSessionSyncMock = vi.hoisted(() =>  vi.fn(async () => ({
     totalSnapshots: 0,
     totalRecords: 0,
     sources: {
@@ -33,6 +33,7 @@ const executeSessionSyncMock = vi.hoisted(() =>
       claude: 0, codex: 0, copilotCli: 0, grok: 0, opencode: 0, openclaw: 0, pi: 0, antigravity: 0, workbuddy: 0,
     },
     dbsScanned: { opencode: 0, antigravity: 0 },
+    parseFailures: 0,
   })),
 );
 const uploadTokensMock = vi.hoisted(() =>
@@ -125,6 +126,30 @@ describe("syncCommand.run() forwarding", () => {
       expect(executeEnrichMock).toHaveBeenCalledWith(expect.objectContaining({ source: "antigravity",
         antigravityDir: join(homedir(), ".gemini", "antigravity-cli", "conversations") }));
     } finally { output.mockRestore(); }
+  });
+
+  it("surfaces parseFailures as warnings instead of a success summary", async () => {
+    // A sync that read nothing because files failed must not print
+    // "No new token usage found." — that sentence is the all-clear.
+    const tokenResult = await executeSyncMock();
+    const sessionResult = await executeSessionSyncMock();
+    executeSyncMock.mockResolvedValueOnce({ ...tokenResult, totalDeltas: 0, parseFailures: 2 });
+    executeSessionSyncMock.mockResolvedValueOnce({ ...sessionResult, totalSnapshots: 1, totalRecords: 1,
+      sources: { ...sessionResult.sources, claude: 1 }, parseFailures: 1 });
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(log, "info").mockImplementation(() => {});
+    const success = vi.spyOn(log, "success").mockImplementation(() => {});
+    try {
+      await syncCommand.run!({ args: { upload: false, dev: false } as never });
+      expect(warn.mock.calls.some(([line]) => line.includes("2 files failed to parse"))).toBe(true);
+      expect(warn.mock.calls.some(([line]) => line.includes("1 file failed to parse"))).toBe(true);
+      expect(info).not.toHaveBeenCalled();
+      expect(success).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      info.mockRestore();
+      success.mockRestore();
+    }
   });
 
 });

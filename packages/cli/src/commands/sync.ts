@@ -75,6 +75,7 @@ import {
   usesJsonlOffsetResume,
 } from "../utils/continuity-anchor.js";
 import { parseStableJsonlFile } from "../utils/jsonl-offset.js";
+import { isInodeReused } from "../utils/file-changed.js";
 import {
   restoreJsonlSharedState,
   snapshotJsonlSharedState,
@@ -224,6 +225,8 @@ export interface SyncResult {
     hermes: number;
 
   };
+  /** Files discovered but skipped because stat/read/parse failed */
+  parseFailures: number;
 }
 
 /** Internal bucket for aggregating deltas */
@@ -258,23 +261,39 @@ function sourceKey(source: Source): keyof SyncResult["sources"] {
   }
 }
 
+/**
+ * Copy the fingerprint's ctime/birthtime onto a cursor before it is persisted.
+ * Fast-skip compares these once both sides carry them, so every cursor write
+ * must stamp them or the file would keep being re-read on each sync.
+ */
+function stampCursorTimes<T extends FileCursorBase>(cursor: T, fingerprint: FileFingerprint): T {
+  if (fingerprint.ctimeMs !== undefined) cursor.ctimeMs = fingerprint.ctimeMs;
+  if (fingerprint.birthtimeMs !== undefined && fingerprint.birthtimeMs > 0) {
+    cursor.birthtimeMs = fingerprint.birthtimeMs;
+  }
+  return cursor;
+}
+
 function emptyEpochCursor(
   _cursor: FileCursorBase & { offset: number },
   fingerprint: FileFingerprint,
 ): FileCursor {
-  return {
-    inode: fingerprint.inode,
-    mtimeMs: fingerprint.mtimeMs,
-    size: 0,
-    offset: 0,
-    continuityAnchors: [],
-    continuityBroken: undefined,
-    updatedAt: new Date().toISOString(),
-    seenIds: [],
-    lastTotals: null,
-    lastModel: null,
-    scopeId: null,
-  } as FileCursor;
+  return stampCursorTimes(
+    {
+      inode: fingerprint.inode,
+      mtimeMs: fingerprint.mtimeMs,
+      size: 0,
+      offset: 0,
+      continuityAnchors: [],
+      continuityBroken: undefined,
+      updatedAt: new Date().toISOString(),
+      seenIds: [],
+      lastTotals: null,
+      lastModel: null,
+      scopeId: null,
+    } as FileCursor,
+    fingerprint,
+  );
 }
 
 /**
@@ -686,14 +705,22 @@ async function executeSyncScan(opts: InternalSyncOptions & {
 
     for (let i = 0; i < files.length; i++) {
       const filePath = files[i];
-      const st = await stat(filePath).catch(() => null);
-      if (!st) {
-        // File vanished between discover and stat. Track as failed so the
-        // post-loop cursor bookkeeping treats it the same as a parse
-        // throw: do NOT mark it freshly-synced (would seed a known-only
-        // stale entry).
+      let st: Awaited<ReturnType<typeof stat>>;
+      try {
+        st = await stat(filePath);
+      } catch (err) {
+        // File vanished or became unreadable between discover and stat. Track
+        // as failed so the post-loop cursor bookkeeping treats it the same as
+        // a parse throw: do NOT mark it freshly-synced (would seed a
+        // known-only stale entry). The skip is announced: a sync that read
+        // nothing because of it must not look like a quiet no-op (#711).
         parseFailedPaths.add(filePath);
         if (driver.source === "codex") codexParseFailures++;
+        onProgress?.({
+          source: driver.source,
+          phase: "warn",
+          message: `Skipping ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+        });
         continue;
       }
 
@@ -701,6 +728,10 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         inode: st.ino,
         mtimeMs: st.mtimeMs,
         size: st.size,
+        ctimeMs: st.ctimeMs,
+        ...(Number.isFinite(st.birthtimeMs) && st.birthtimeMs > 0
+          ? { birthtimeMs: st.birthtimeMs }
+          : {}),
       };
       liveIdentities.set(filePath, `${st.dev}:${st.ino}`);
 
@@ -713,6 +744,18 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       // A cursor whose offset is already past EOF is never unchanged — the
       // next pass must run continuity instead of refreshing a poisoned offset.
       if (!poisonedOffset && driver.shouldSkip(cursor, fingerprint)) {
+        // Legacy migration: a cursor written before ctime/birthtime tracking
+        // still fast-skips on inode+mtime+size; stamp the new fields from the
+        // stat we just took so the hardened comparison applies from now on.
+        if (
+          cursor &&
+          ((cursor.ctimeMs === undefined && fingerprint.ctimeMs !== undefined) ||
+            (cursor.birthtimeMs === undefined &&
+              fingerprint.birthtimeMs !== undefined &&
+              fingerprint.birthtimeMs > 0))
+        ) {
+          cursors.files[filePath] = stampCursorTimes(cursor, fingerprint) as FileCursor;
+        }
         if (
           offsetCursor &&
           usesJsonlOffsetResume(driver.source, filePath) &&
@@ -750,7 +793,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
             );
             if (stamped && stamped.length > 0) {
               offsetCursor.continuityAnchors = stamped;
-              cursors.files[filePath] = offsetCursor as FileCursor;
+              cursors.files[filePath] = stampCursorTimes(offsetCursor as FileCursor, fingerprint);
             }
           } catch {
             // Best-effort migration; a later changed-file pass will retry.
@@ -781,12 +824,15 @@ async function executeSyncScan(opts: InternalSyncOptions & {
       // In both cases, SUM'ing a full replay with the existing queue would
       // double-count. Abort and restart as full scan.
       if (!initialCursorEmpty) {
-        if (cursor && cursor.inode !== fingerprint.inode) {
+        if (cursor && (cursor.inode !== fingerprint.inode || isInodeReused(cursor, fingerprint))) {
           replayDetected = true;
           onProgress?.({
             source: driver.source,
             phase: "warn",
-            message: `File inode changed for ${filePath} — restarting as full scan`,
+            message:
+              cursor.inode !== fingerprint.inode
+                ? `File inode changed for ${filePath} — restarting as full scan`
+                : `File replaced (inode reused) for ${filePath} — restarting as full scan`,
           });
           break;
         }
@@ -886,16 +932,19 @@ async function executeSyncScan(opts: InternalSyncOptions & {
                 eofAnchors = stamped;
               }
             }
-            cursors.files[filePath] = {
-              ...jsonlCursor,
-              inode: fingerprint.inode,
-              mtimeMs: fingerprint.mtimeMs,
-              size: fingerprint.size,
-              offset: fingerprint.size,
-              continuityAnchors: eofAnchors ?? [],
-              continuityBroken: true,
-              updatedAt: new Date().toISOString(),
-            } as FileCursor;
+            cursors.files[filePath] = stampCursorTimes(
+              {
+                ...jsonlCursor,
+                inode: fingerprint.inode,
+                mtimeMs: fingerprint.mtimeMs,
+                size: fingerprint.size,
+                offset: fingerprint.size,
+                continuityAnchors: eofAnchors ?? [],
+                continuityBroken: true,
+                updatedAt: new Date().toISOString(),
+              } as FileCursor,
+              fingerprint,
+            );
             continue;
           }
         } else {
@@ -939,6 +988,13 @@ async function executeSyncScan(opts: InternalSyncOptions & {
           parse: parseFile,
           buildCursor: (parsed) =>
             driver.buildCursor(fingerprint, parsed, cursor) as FileCursor,
+          onFailure: (reason) => {
+            onProgress?.({
+              source: driver.source,
+              phase: "warn",
+              message: `Skipping ${filePath}: ${reason}`,
+            });
+          },
         });
         if (!stable) {
           restoreJsonlSharedState(ctx, sharedSnapshot);
@@ -957,7 +1013,7 @@ async function executeSyncScan(opts: InternalSyncOptions & {
         }
         built = driver.buildCursor(fingerprint, result, cursor) as FileCursor;
       }
-      cursors.files[filePath] = built;
+      cursors.files[filePath] = stampCursorTimes(built, fingerprint);
       // The file reads again: any deferral from an earlier failed rescan is
       // stale, and a later failure must take the replay instead of skipping.
       if (cursors.replayDeferred?.[filePath]) {
@@ -1479,6 +1535,13 @@ async function executeSyncScan(opts: InternalSyncOptions & {
   );
   cursors.files = pruned.cursorFiles;
   cursors.knownFilePaths = pruned.knownFilePaths ?? cursors.knownFilePaths;
+  for (const err of pruned.statErrors) {
+    onProgress?.({
+      source: "all",
+      phase: "warn",
+      message: `Keeping cursor for ${err.path} (stat failed: ${err.message})`,
+    });
+  }
 
   // Persist Codex scope state. Keyed by scope, so it survives the prune above
   // dropping whichever rollout happened to observe an edge first. Scopes no
@@ -1924,10 +1987,14 @@ async function executeSyncScan(opts: InternalSyncOptions & {
     replay: initialCursorEmpty, preserveAccountingSources: ["antigravity", ...RETIRED_SOURCES], cursors },
     (message) => onProgress?.({ source: "all", phase: "warn", message }));
 
+  const parseFailures = parseFailedPaths.size;
   onProgress?.({
     source: "all",
     phase: "done",
-    message: `Synced ${allDeltas.length + (opts.antigravitySnapshot?.deltas.length ?? 0)} events → ${records.length} records`,
+    message:
+      parseFailures > 0
+        ? `Synced ${allDeltas.length + (opts.antigravitySnapshot?.deltas.length ?? 0)} events → ${records.length} records (${parseFailures} file${parseFailures === 1 ? "" : "s"} failed)`
+        : `Synced ${allDeltas.length + (opts.antigravitySnapshot?.deltas.length ?? 0)} events → ${records.length} records`,
   });
 
   return {
@@ -1937,5 +2004,6 @@ async function executeSyncScan(opts: InternalSyncOptions & {
     sources: sourceCounts,
     filesScanned,
     dbsScanned,
+    parseFailures,
   };
 }

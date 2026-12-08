@@ -63,13 +63,17 @@ export async function lastCompleteJsonlOffset(
   }
 }
 
-/** SHA-256 of bytes [start, end). Null if the range is unreadable. */
-export async function hashJsonlSlice(
+type HashSliceResult = { hash: string } | { hash: null; reason: string };
+
+/** SHA-256 of bytes [start, end), with a human-readable failure reason. */
+async function hashJsonlSliceDetailed(
   filePath: string,
   start: number,
   end: number,
-): Promise<string | null> {
-  if (start < 0 || end < start) return null;
+): Promise<HashSliceResult> {
+  if (start < 0 || end < start) {
+    return { hash: null, reason: `invalid byte range [${start}, ${end})` };
+  }
   const size = end - start;
   try {
     const handle = await open(filePath, "r");
@@ -81,18 +85,30 @@ export async function hashJsonlSlice(
       while (remaining > 0) {
         const toRead = Math.min(buf.length, remaining);
         const { bytesRead } = await handle.read(buf, 0, toRead, pos);
-        if (bytesRead !== toRead) return null;
+        if (bytesRead !== toRead) {
+          return { hash: null, reason: "file truncated during read" };
+        }
         hash.update(buf.subarray(0, bytesRead));
         pos += bytesRead;
         remaining -= bytesRead;
       }
-      return hash.digest("hex");
+      return { hash: hash.digest("hex") };
     } finally {
       await handle.close();
     }
-  } catch {
-    return null;
+  } catch (err) {
+    return { hash: null, reason: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** SHA-256 of bytes [start, end). Null if the range is unreadable. */
+export async function hashJsonlSlice(
+  filePath: string,
+  start: number,
+  end: number,
+): Promise<string | null> {
+  const res = await hashJsonlSliceDetailed(filePath, start, end);
+  return res.hash;
 }
 
 /**
@@ -106,10 +122,17 @@ export async function parseStableJsonlFile(opts: {
   parse: () => Promise<TokenParseResult | null>;
   buildCursor: (result: TokenParseResult) => FileCursor;
   confirm?: () => Promise<boolean>;
+  onFailure?: (reason: string) => void;
 }): Promise<{ result: TokenParseResult; cursor: FileCursor } | null> {
-  const pre = await hashJsonlSlice(opts.filePath, opts.startOffset, opts.snapshotSize);
-  if (pre === null) return null;
-  if (opts.confirm && !(await opts.confirm())) return null;
+  const pre = await hashJsonlSliceDetailed(opts.filePath, opts.startOffset, opts.snapshotSize);
+  if (pre.hash === null) {
+    opts.onFailure?.(pre.reason);
+    return null;
+  }
+  if (opts.confirm && !(await opts.confirm())) {
+    opts.onFailure?.("file changed during parse");
+    return null;
+  }
   const result = await opts.parse();
   if (!result) return null;
   const cursor = opts.buildCursor(result);
@@ -124,16 +147,28 @@ export async function parseStableJsonlFile(opts: {
       // passed it. A larger overshoot means the accounting is broken in a way
       // clamping would paper over by silently skipping the next records, so
       // it is discarded for a retry instead.
-      if (offset - opts.snapshotSize > MAX_EOL_SLIP_BYTES) return null;
+      if (offset - opts.snapshotSize > MAX_EOL_SLIP_BYTES) {
+        opts.onFailure?.("parser offset exceeded snapshot size");
+        return null;
+      }
       offset = opts.snapshotSize;
       cursor.offset = offset;
     }
   }
   const anchors = await readContinuityAnchors(opts.filePath, offset);
-  if (anchors === null) return null;
-  if (opts.confirm && !(await opts.confirm())) return null;
-  const post = await hashJsonlSlice(opts.filePath, opts.startOffset, opts.snapshotSize);
-  if (post !== pre) return null;
+  if (anchors === null) {
+    opts.onFailure?.("unable to read continuity anchors");
+    return null;
+  }
+  if (opts.confirm && !(await opts.confirm())) {
+    opts.onFailure?.("file changed during parse");
+    return null;
+  }
+  const post = await hashJsonlSliceDetailed(opts.filePath, opts.startOffset, opts.snapshotSize);
+  if (post.hash !== pre.hash) {
+    opts.onFailure?.(post.hash === null ? post.reason : "file changed during parse");
+    return null;
+  }
   cursor.continuityAnchors = anchors;
   cursor.continuityBroken = undefined;
   return { result, cursor };

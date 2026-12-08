@@ -83,6 +83,31 @@
     decoded into strings.
 
 ### Fixed
+- Ported the parts of upstream `4014f49b` (which fixes our filed issues
+  #708–#712) that this line still lacked:
+  - Fast-skip now also compares ctime and a positive birthtime when the
+    cursor carries them (legacy cursors are stamped on the next unchanged
+    pass), so an in-place equal-size rewrite with a pinned mtime — or a
+    replacement that reused the inode — can no longer silently fast-skip;
+    replay detection additionally flags birthtime-only inode reuse
+    (#710).
+  - The JSONL continuity guard appends from offset 0 whenever zero
+    complete records were consumed, instead of also requiring the
+    recorded cursor size to be zero. A first line written without a
+    trailing newline used to park the whole file as
+    unproven-discontinuity once the line terminated (#709).
+  - Parse failures are counted: token and session results carry
+    `parseFailures` (forwarded through the notify coordinator), the CLI
+    summaries drop from success to warn with "(N files failed to parse)",
+    and a stat/read failure between discover and parse — including the
+    pre-parse hash failure in `parseStableJsonlFile` — now emits a
+    per-file warning instead of a silent skip (#711).
+  - Cursor pruning reports non-missing stat failures (EACCES/EIO/ELOOP)
+    as "Keeping cursor" warnings rather than keeping them invisibly
+    (#708, reporting half).
+  The two protections this line already carried (prune only on
+  ENOENT/ENOTDIR, session-sync not persisting a cursor after a failed
+  parse) were verified against the same regressions, not re-implemented.
 - Round 71 observability round:
   - Ingest 500s now log the failing route, user id and batch size.
     Token/session failures used to log a bare stack and

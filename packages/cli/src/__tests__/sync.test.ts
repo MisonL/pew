@@ -5277,4 +5277,252 @@ describe("executeSync", () => {
     const after = JSON.parse(await readFile(join(stateDir, "cursors.json"), "utf-8"));
     expect(after.files[sessionPath].offset).toBe(beforeOffset);
   });
+
+  // ===== Upstream issue regressions (#708-#711), ported 2026-12-08 =====
+  describe("upstream issue regressions (#708-#711)", () => {
+    it("#708: keeps cursors and does not double-count after a transient directory EACCES", async () => {
+      const claudeRoot = join(dataDir, ".claude");
+      const dirA = join(claudeRoot, "projects", "proj-a");
+      const dirB = join(claudeRoot, "projects", "proj-b");
+      await mkdir(dirA, { recursive: true });
+      await mkdir(dirB, { recursive: true });
+      const fileA = join(dirA, "a.jsonl");
+      const fileB = join(dirB, "b.jsonl");
+      await writeFile(fileA, `${claudeLine("2026-06-02T10:00:00.000Z", 1000, 200)}\n`);
+      await writeFile(fileB, `${claudeLine("2026-06-02T10:00:00.000Z", 3000, 600)}\n`);
+
+      const totalTokens = async () => {
+        const raw = await readFile(join(stateDir, "queue.jsonl"), "utf-8");
+        return raw.trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+          .reduce((sum, r) => sum + r.input_tokens + r.output_tokens, 0);
+      };
+
+      await executeSync({ stateDir, deviceId: "dev-708", claudeDir: claudeRoot });
+      expect(await totalTokens()).toBe(4800);
+
+      const warns: string[] = [];
+      await chmod(dirB, 0o000);
+      try {
+        await executeSync({
+          stateDir,
+          deviceId: "dev-708",
+          claudeDir: claudeRoot,
+          onProgress: (e) => { if (e.phase === "warn" && e.message) warns.push(e.message); },
+        });
+        const cursorsMid = JSON.parse(await readFile(join(stateDir, "cursors.json"), "utf-8"));
+        expect(cursorsMid.files[fileA]).toBeDefined();
+        expect(cursorsMid.files[fileB]).toBeDefined();
+        expect(cursorsMid.knownFilePaths[fileB]).toBe(true);
+        expect(warns.some((m) => m.includes(fileB) && m.includes("Keeping cursor"))).toBe(true);
+        expect(await totalTokens()).toBe(4800);
+      } finally {
+        await chmod(dirB, 0o755);
+      }
+
+      // Restored: the historical usage must not be re-SUM'd.
+      await executeSync({ stateDir, deviceId: "dev-708", claudeDir: claudeRoot });
+      expect(await totalTokens()).toBe(4800);
+    });
+
+    it("#709: reads the first line once terminated instead of parking the file", async () => {
+      const claudeRoot = join(dataDir, ".claude");
+      const filePath = join(claudeRoot, "projects", "proj-709", "session.jsonl");
+      await mkdir(join(claudeRoot, "projects", "proj-709"), { recursive: true });
+      const firstLine = claudeLine("2026-06-03T10:00:00.000Z", 3000, 600);
+      const secondLine = claudeLine("2026-06-03T10:01:00.000Z", 1000, 200);
+
+      // Sync 1: the first line has no trailing newline yet — nothing complete.
+      await writeFile(filePath, firstLine);
+      const r1 = await executeSync({ stateDir, deviceId: "dev-709", claudeDir: claudeRoot });
+      expect(r1.totalDeltas).toBe(0);
+      const cursorsAfter1 = JSON.parse(await readFile(join(stateDir, "cursors.json"), "utf-8"));
+      expect(cursorsAfter1.files[filePath].offset).toBe(0);
+
+      // Sync 2: the first line is terminated and a second line is appended.
+      await writeFile(filePath, `${firstLine}\n${secondLine}\n`);
+      const warns: string[] = [];
+      const r2 = await executeSync({
+        stateDir,
+        deviceId: "dev-709",
+        claudeDir: claudeRoot,
+        onProgress: (e) => { if (e.phase === "warn" && e.message) warns.push(e.message); },
+      });
+      expect(r2.totalDeltas).toBe(2);
+      const raw = await readFile(join(stateDir, "queue.jsonl"), "utf-8");
+      const total = raw.trim().split("\n").map((l) => JSON.parse(l) as QueueRecord)
+        .reduce((sum, r) => sum + r.input_tokens + r.output_tokens, 0);
+      expect(total).toBe(4800);
+      const cursorsAfter2 = JSON.parse(await readFile(join(stateDir, "cursors.json"), "utf-8"));
+      expect(cursorsAfter2.files[filePath].continuityBroken).toBeUndefined();
+    });
+
+    it("#710: detects an mtime-pinned equal-size rewrite via ctimeMs", async () => {
+      const { utimes } = await import("node:fs/promises");
+      const claudeRoot = join(dataDir, ".claude");
+      const filePath = join(claudeRoot, "projects", "proj-710", "session.jsonl");
+      await mkdir(join(claudeRoot, "projects", "proj-710"), { recursive: true });
+      const lineA = `${claudeLine("2026-06-04T10:00:00.000Z", 1000, 200)}\n`;
+      const lineB = `${claudeLine("2026-06-04T10:00:00.000Z", 2000, 400)}\n`;
+      expect(Buffer.byteLength(lineA)).toBe(Buffer.byteLength(lineB));
+
+      const pinned = new Date("2026-06-04T10:00:00.000Z");
+      await writeFile(filePath, lineA);
+      await utimes(filePath, pinned, pinned);
+      await executeSync({ stateDir, deviceId: "dev-710", claudeDir: claudeRoot });
+      const orig = await stat(filePath);
+
+      // In-place equal-size overwrite with mtime pinned back to the original
+      // instant: inode, size and mtime all match; only ctime moves.
+      await new Promise((r) => setTimeout(r, 20));
+      await writeFile(filePath, lineB);
+      await utimes(filePath, pinned, pinned);
+      const pinnedStat = await stat(filePath);
+      expect(pinnedStat.ino).toBe(orig.ino);
+      expect(pinnedStat.size).toBe(orig.size);
+      expect(pinnedStat.mtimeMs).toBe(orig.mtimeMs);
+      expect(pinnedStat.ctimeMs).not.toBe(orig.ctimeMs);
+
+      const warns: string[] = [];
+      await executeSync({
+        stateDir,
+        deviceId: "dev-710",
+        claudeDir: claudeRoot,
+        onProgress: (e) => { if (e.phase === "warn" && e.message) warns.push(e.message); },
+      });
+      // The rewrite cannot be replayed safely (equal size, pinned mtime), so
+      // the continuity check parks the file loudly instead of fast-skipping.
+      expect(warns.some((m) => m.includes(filePath))).toBe(true);
+    });
+
+    it("#710: detects inode reuse via birthtimeMs and replays instead of skipping", async () => {
+      const claudeRoot = join(dataDir, ".claude");
+      const filePath = join(claudeRoot, "projects", "proj-710b", "session.jsonl");
+      await mkdir(join(claudeRoot, "projects", "proj-710b"), { recursive: true });
+      await writeFile(filePath, `${claudeLine("2026-06-04T11:00:00.000Z", 1000, 200)}\n`);
+      await executeSync({ stateDir, deviceId: "dev-710b", claudeDir: claudeRoot });
+      const cur = await stat(filePath);
+      if (cur.birthtimeMs <= 0) return; // filesystem without birth time
+
+      // Forge a cursor that matches inode+size+mtime+ctime but predates the
+      // file's actual birth — the shape a same-inode replacement leaves.
+      const cursorsPath = join(stateDir, "cursors.json");
+      const cursors = JSON.parse(await readFile(cursorsPath, "utf-8"));
+      const entry = cursors.files[filePath];
+      expect(entry.birthtimeMs).toBe(cur.birthtimeMs);
+      entry.birthtimeMs = cur.birthtimeMs - 60_000;
+      await writeFile(cursorsPath, JSON.stringify(cursors));
+
+      const warns: string[] = [];
+      await executeSync({
+        stateDir,
+        deviceId: "dev-710b",
+        claudeDir: claudeRoot,
+        onProgress: (e) => { if (e.phase === "warn" && e.message) warns.push(e.message); },
+      });
+      expect(warns.some((m) => m.includes("inode reused"))).toBe(true);
+    });
+
+    it("#710: stamps ctime/birthtime onto legacy cursors without re-reading", async () => {
+      // Cursors written by older builds lack ctimeMs/birthtimeMs. The fast-
+      // skip must keep working for them (3-field compare) and the migration
+      // must stamp the new fields from the stat of the unchanged pass, or the
+      // hardened comparison would never start applying.
+      const claudeRoot = join(dataDir, ".claude");
+      const dirA = join(claudeRoot, "projects", "proj-legacy-a");
+      const dirB = join(claudeRoot, "projects", "proj-legacy-b");
+      await mkdir(dirA, { recursive: true });
+      await mkdir(dirB, { recursive: true });
+      const fileA = join(dirA, "a.jsonl");
+      const fileB = join(dirB, "b.jsonl");
+      await writeFile(fileA, `${claudeLine("2026-06-06T10:00:00.000Z", 100, 10)}\n`);
+      await writeFile(fileB, `${claudeLine("2026-06-06T10:00:00.000Z", 200, 20)}\n`);
+      await executeSync({ stateDir, deviceId: "dev-legacy", claudeDir: claudeRoot });
+
+      const cursorsPath = join(stateDir, "cursors.json");
+      const cursors = JSON.parse(await readFile(cursorsPath, "utf-8"));
+      expect(cursors.files[fileA].ctimeMs).toBeDefined();
+      // Strip to the legacy shape — one field per file so both halves of the
+      // "either field missing" condition run.
+      delete cursors.files[fileA].ctimeMs;
+      delete cursors.files[fileA].birthtimeMs;
+      delete cursors.files[fileB].birthtimeMs;
+      await writeFile(cursorsPath, JSON.stringify(cursors));
+
+      const warns: string[] = [];
+      const r2 = await executeSync({
+        stateDir,
+        deviceId: "dev-legacy",
+        claudeDir: claudeRoot,
+        onProgress: (e) => { if (e.phase === "warn" && e.message) warns.push(e.message); },
+      });
+      expect(r2.totalDeltas).toBe(0);
+      expect(warns).toEqual([]);
+      const after = JSON.parse(await readFile(cursorsPath, "utf-8"));
+      const statA = await stat(fileA);
+      expect(after.files[fileA].ctimeMs).toBe(statA.ctimeMs);
+      if (statA.birthtimeMs > 0) {
+        expect(after.files[fileA].birthtimeMs).toBe(statA.birthtimeMs);
+        expect(after.files[fileB].birthtimeMs).toBe((await stat(fileB)).birthtimeMs);
+      }
+      // fileB kept its ctimeMs and only gained the missing birthtime.
+      expect(after.files[fileB].ctimeMs).toBe((await stat(fileB)).ctimeMs);
+    });
+
+    it("#711: warns and reports parseFailures when a token file is unreadable (EACCES)", async () => {
+      const claudeRoot = join(dataDir, ".claude");
+      const badFile = join(claudeRoot, "projects", "proj-711", "bad.jsonl");
+      await mkdir(join(claudeRoot, "projects", "proj-711"), { recursive: true });
+      await writeFile(badFile, `${claudeLine("2026-06-05T10:00:00.000Z", 1000, 200)}\n`);
+
+      const events: Array<{ phase: string; message?: string }> = [];
+      await chmod(badFile, 0o000);
+      try {
+        const res = await executeSync({
+          stateDir,
+          deviceId: "dev-711",
+          claudeDir: claudeRoot,
+          onProgress: (e) => events.push(e),
+        });
+        expect(res.sources.claude).toBe(0);
+        expect(res.parseFailures).toBe(1);
+        expect(events.some((e) => e.phase === "warn" && e.message?.includes(badFile) && /EACCES/i.test(e.message))).toBe(true);
+        const done = events.find((e) => e.phase === "done");
+        expect(done?.message).toContain("1 file failed");
+      } finally {
+        await chmod(badFile, 0o644);
+      }
+
+      // Once readable again the file parses cleanly with zero failures.
+      const res2 = await executeSync({ stateDir, deviceId: "dev-711", claudeDir: claudeRoot });
+      expect(res2.parseFailures).toBe(0);
+      expect(res2.sources.claude).toBe(1);
+    });
+
+    it("#711: reports multiple failed files with a plural count", async () => {
+      const claudeRoot = join(dataDir, ".claude");
+      const bad = [];
+      for (const name of ["p1", "p2"]) {
+        const dir = join(claudeRoot, "projects", `proj-711-${name}`);
+        await mkdir(dir, { recursive: true });
+        const file = join(dir, "bad.jsonl");
+        await writeFile(file, `${claudeLine("2026-06-07T10:00:00.000Z", 10, 1)}\n`);
+        await chmod(file, 0o000);
+        bad.push(file);
+      }
+      try {
+        const events: Array<{ phase: string; message?: string }> = [];
+        const res = await executeSync({
+          stateDir,
+          deviceId: "dev-711p",
+          claudeDir: claudeRoot,
+          onProgress: (e) => events.push(e),
+        });
+        expect(res.parseFailures).toBe(2);
+        const done = events.find((e) => e.phase === "done");
+        expect(done?.message).toContain("2 files failed");
+      } finally {
+        for (const file of bad) await chmod(file, 0o644);
+      }
+    });
+  });
 });

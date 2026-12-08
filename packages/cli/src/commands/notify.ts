@@ -97,6 +97,7 @@ export async function executeNotify(
           filesScanned: tokenResult.filesScanned,
           dbsScanned: tokenResult.dbsScanned,
           sources: tokenResult.sources,
+          ...(tokenResult.parseFailures > 0 ? { parseFailures: tokenResult.parseFailures } : {}),
         };
       } catch (err) {
         cycle.tokenSyncError = err instanceof Error ? err.message : String(err);
@@ -128,6 +129,7 @@ export async function executeNotify(
           filesScanned: sessionResult.filesScanned,
           dbsScanned: sessionResult.dbsScanned,
           sources: sessionResult.sources,
+          ...(sessionResult.parseFailures > 0 ? { parseFailures: sessionResult.parseFailures } : {}),
         };
       } catch (err) {
         cycle.sessionSyncError = err instanceof Error ? err.message : String(err);

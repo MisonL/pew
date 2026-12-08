@@ -370,6 +370,25 @@ describe("readContinuityAnchors / resolveJsonlContinuity", () => {
     expect(decision).toEqual({ action: "append", startOffset: 0 });
   });
 
+  it("appends from zero when a non-empty first line was previously unterminated", async () => {
+    // Issue #709: sync 1 saw only a first line with no trailing newline, so
+    // zero complete records were consumed (offset stays 0) while the recorded
+    // cursor size was already non-zero. Once the line is terminated the old
+    // `offset === 0 && cursorSize === 0` guard failed and the whole file was
+    // parked as unproven-discontinuity — every line lost until the next
+    // rewrite. An offset of 0 means nothing was consumed, whatever the size.
+    const grown = Buffer.concat([rec("first"), rec("second")]);
+    await writeFile(filePath, grown);
+    const decision = await resolveJsonlContinuity({
+      filePath,
+      fileSize: grown.length,
+      cursorSize: rec("first").length - 1,
+      offset: 0,
+      anchors: [],
+    });
+    expect(decision).toEqual({ action: "append", startOffset: 0 });
+  });
+
   it("skips any changed legacy cursor without anchors", async () => {
     const body = Buffer.concat([rec("a"), rec("b")]);
     const grown = Buffer.concat([body, rec("c")]);
