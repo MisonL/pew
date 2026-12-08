@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm, writeFile, mkdir, readFile, symlink } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, mkdir, readFile, symlink, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeSessionSync } from "../commands/session-sync.js";
@@ -1768,6 +1768,98 @@ describe("executeSessionSync", () => {
     expect(after.files[aliasPath]).toBeUndefined();
   });
 
+  // ===== Upstream #708/#711/#712 visibility regressions, ported 2026-12-08 =====
 
+  it("#712: counts parseFailures and warns when a session file is unreadable (EACCES)", async () => {
+    const claudeRoot = join(dataDir, ".claude");
+    const projDir = join(claudeRoot, "projects", "proj-712");
+    await mkdir(projDir, { recursive: true });
+    const filePath = join(projDir, "a.jsonl");
+    await writeFile(
+      filePath,
+      `${claudeUserLine("2026-06-06T10:00:00.000Z", "ses-712")}\n${claudeAssistantLine("2026-06-06T10:05:00.000Z", "ses-712")}\n`,
+    );
 
+    const events: Array<{ phase: string; message?: string }> = [];
+    await chmod(filePath, 0o000);
+    try {
+      const r1 = await executeSessionSync({
+        stateDir,
+        claudeDir: claudeRoot,
+        onProgress: (e) => events.push(e),
+      });
+      expect(r1.sources.claude).toBe(0);
+      expect(r1.parseFailures).toBe(1);
+      expect(events.some((e) => e.phase === "warn" && e.message?.includes(filePath))).toBe(true);
+    } finally {
+      await chmod(filePath, 0o644);
+    }
+
+    // Restore readability without touching the bytes: the cursor was not
+    // persisted for the failed file, so this run re-reads it.
+    const r2 = await executeSessionSync({ stateDir, claudeDir: claudeRoot });
+    expect(r2.sources.claude).toBe(1);
+    expect(r2.parseFailures).toBe(0);
+  });
+
+  it("#708: preserves the session cursor when a parent directory is temporarily EACCES", async () => {    const claudeRoot = join(dataDir, ".claude");
+    const blockedDir = join(claudeRoot, "projects", "proj-708-sess");
+    await mkdir(blockedDir, { recursive: true });
+    const filePath = join(blockedDir, "a.jsonl");
+    await writeFile(
+      filePath,
+      `${claudeUserLine("2026-06-06T11:00:00.000Z", "ses-708")}\n${claudeAssistantLine("2026-06-06T11:05:00.000Z", "ses-708")}\n`,
+    );
+
+    const r1 = await executeSessionSync({ stateDir, claudeDir: claudeRoot });
+    expect(r1.sources.claude).toBe(1);
+
+    const warns: string[] = [];
+    await chmod(blockedDir, 0o000);
+    try {
+      await executeSessionSync({
+        stateDir,
+        claudeDir: claudeRoot,
+        onProgress: (e) => {
+          if (e.phase === "warn" && e.message) warns.push(e.message);
+        },
+      });
+      const cursorsMid = JSON.parse(
+        await readFile(join(stateDir, "session-cursors.json"), "utf-8"),
+      );
+      expect(cursorsMid.files[filePath]).toBeDefined();
+      expect(warns.some((m) => m.includes(filePath) && m.includes("Keeping cursor"))).toBe(true);
+    } finally {
+      await chmod(blockedDir, 0o755);
+    }
+  });
+
+  it("#712: pluralises the failure count when several session files fail", async () => {
+    const claudeRoot = join(dataDir, ".claude");
+    const bad: string[] = [];
+    for (const name of ["s1", "s2"]) {
+      const dir = join(claudeRoot, "projects", `proj-712p-${name}`);
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, "a.jsonl");
+      await writeFile(
+        file,
+        `${claudeUserLine("2026-06-08T10:00:00.000Z", `ses-${name}`)}\n${claudeAssistantLine("2026-06-08T10:05:00.000Z", `ses-${name}`)}\n`,
+      );
+      await chmod(file, 0o000);
+      bad.push(file);
+    }
+    try {
+      const events: Array<{ phase: string; message?: string }> = [];
+      const res = await executeSessionSync({
+        stateDir,
+        claudeDir: claudeRoot,
+        onProgress: (e) => events.push(e),
+      });
+      expect(res.parseFailures).toBe(2);
+      const done = events.find((e) => e.phase === "done");
+      expect(done?.message).toContain("2 files failed");
+    } finally {
+      for (const file of bad) await chmod(file, 0o644);
+    }
+  });
 });

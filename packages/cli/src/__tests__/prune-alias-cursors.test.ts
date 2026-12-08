@@ -324,6 +324,27 @@ describe("pruneAliasCursors", () => {
     expect(result.removedMissing).toBe(0);
     expect(result.cursorFiles[loopA]).toEqual({ inode: 1, size: 2 });
     expect(result.knownFilePaths?.[loopA]).toBe(true);
+    // The keep decision must also be reportable: a silently kept cursor on a
+    // path the user can no longer read is the same invisibility bug as the
+    // silent drop was, one layer up.
+    expect(result.statErrors).toHaveLength(1);
+    expect(result.statErrors[0]?.path).toBe(loopA);
+    expect(result.statErrors[0]?.code).toBe("ELOOP");
+  });
+
+  it("still prunes a cursor when an ancestor becomes a regular file (ENOTDIR)", async () => {
+    const regularFile = join(tempDir, "not-a-dir");
+    await writeFile(regularFile, "x");
+    const impossiblePath = join(regularFile, "child.jsonl");
+
+    const result = await pruneAliasCursors(
+      { [impossiblePath]: { inode: 7, size: 10 } } as Record<string, DummyCursor>,
+      new Set(),
+    );
+
+    expect(result.removedMissing).toBe(1);
+    expect(result.statErrors).toHaveLength(0);
+    expect(result.cursorFiles[impossiblePath]).toBeUndefined();
   });
 
   it("leaves a known-only entry alone when its path falls under a protected prefix", async () => {

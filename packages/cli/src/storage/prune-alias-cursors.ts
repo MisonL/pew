@@ -1,6 +1,16 @@
 import { stat } from "node:fs/promises";
 
 /**
+ * A stat() failure that is not evidence of absence. The cursor was kept; the
+ * caller surfaces these so a permanently unreadable path is not invisible.
+ */
+export interface PruneStatError {
+  path: string;
+  code?: string;
+  message: string;
+}
+
+/**
  * Returned by {@link pruneAliasCursors} alongside the prune result so callers
  * can replace both maps in lockstep.
  */
@@ -18,6 +28,11 @@ export interface PruneAliasResult<TCursor> {
    * Informational; these entries are kept untouched.
    */
   protected: number;
+  /**
+   * Paths whose cursor was preserved because stat() failed with a non-missing
+   * error (e.g. EACCES, EPERM, EIO, ELOOP). Only ENOENT/ENOTDIR may prune.
+   */
+  statErrors: PruneStatError[];
 }
 
 /**
@@ -155,6 +170,7 @@ export async function pruneAliasCursors<TCursor>(
 
   const aliasPaths = new Set<string>();
   const missingPaths = new Set<string>();
+  const statErrors: PruneStatError[] = [];
   // Only evidence that the file is GONE may drop its cursor. This branch
   // deletes state that cannot be rebuilt without double counting: the next
   // sync reads a dropped file as new and SUMs a whole replay. EACCES, EIO and
@@ -183,7 +199,16 @@ export async function pruneAliasCursors<TCursor>(
     try {
       st = await stat(path);
     } catch (error) {
-      if (GONE.has((error as NodeJS.ErrnoException | undefined)?.code ?? "")) missingPaths.add(path);
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (GONE.has(code ?? "")) {
+        missingPaths.add(path);
+      } else {
+        statErrors.push({
+          path,
+          code,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
       continue;
     }
     if (liveInodes.has(`${st.dev}:${st.ino}`)) {
@@ -212,5 +237,6 @@ export async function pruneAliasCursors<TCursor>(
     removedAlias: aliasPaths.size,
     removedMissing: missingPaths.size,
     protected: protectedCount,
+    statErrors,
   };
 }

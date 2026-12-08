@@ -123,6 +123,8 @@ export interface SessionSyncResult {
     opencode: number;
 
   };
+  /** Files discovered but skipped because stat/read/parse failed */
+  parseFailures: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +196,7 @@ async function sessionSyncLocked(
   // Paths surfaced by discovery this run; consumed by the alias-prune
   // pass below.
   const discoveredFiles = new Set<string>();
+  const parseFailedPaths = new Set<string>();
 
   // Build driver sets from options
   const { fileDrivers, dbDrivers } = createSessionDrivers(opts);
@@ -238,13 +241,31 @@ async function sessionSyncLocked(
 
     for (let i = 0; i < files.length; i++) {
       const filePath = files[i];
-      const st = await stat(filePath).catch(() => null);
-      if (!st) continue;
+      let st: Awaited<ReturnType<typeof stat>>;
+      try {
+        st = await stat(filePath);
+      } catch (err: unknown) {
+        // Vanished or unreadable between discover and stat. The file keeps
+        // its cursor (parseFailedPaths feeds the prune's protected set) and
+        // the skip is announced — a silent skip here is how the token side
+        // used to lose rows without a trace (#711).
+        parseFailedPaths.add(filePath);
+        onProgress?.({
+          source: driver.source,
+          phase: "warn",
+          message: `Skipping ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        continue;
+      }
 
       const fingerprint: FileFingerprint = {
         inode: st.ino,
         mtimeMs: st.mtimeMs,
         size: st.size,
+        ctimeMs: st.ctimeMs,
+        ...(Number.isFinite(st.birthtimeMs) && st.birthtimeMs > 0
+          ? { birthtimeMs: st.birthtimeMs }
+          : {}),
       };
 
       const cursor = cursors.files[filePath] as SessionFileCursor | undefined;
@@ -269,6 +290,7 @@ async function sessionSyncLocked(
       const snapshots = await driver.parse(filePath).catch(
         (err: unknown) => {
           parsed = false;
+          parseFailedPaths.add(filePath);
           onProgress?.({
             source: driver.source,
             phase: "warn",
@@ -459,16 +481,35 @@ async function sessionSyncLocked(
   // pruneAliasCursors): drops cursor entries that are stale aliases of
   // a discovered file OR whose underlying path no longer exists on disk,
   // while leaving cursors for files in mtime-skipped directories alone.
-  const pruned = await pruneAliasCursors(cursors.files, discoveredFiles);
+  // Files whose stat/parse failed this run stay protected through
+  // `inDiscoveryPaths`: they are neither aliases nor missing.
+  const cursorValidPaths = new Set<string>();
+  for (const fp of discoveredFiles) {
+    if (!parseFailedPaths.has(fp)) cursorValidPaths.add(fp);
+  }
+  const pruned = await pruneAliasCursors(cursors.files, cursorValidPaths, undefined, {
+    inDiscoveryPaths: discoveredFiles,
+  });
   cursors.files = pruned.cursorFiles;
+  for (const err of pruned.statErrors) {
+    onProgress?.({
+      source: "all",
+      phase: "warn",
+      message: `Keeping cursor for ${err.path} (stat failed: ${err.message})`,
+    });
+  }
 
   cursors.updatedAt = new Date().toISOString();
   await cursorStore.save(cursors);
 
+  const parseFailures = parseFailedPaths.size;
   onProgress?.({
     source: "all",
     phase: "done",
-    message: `Synced ${allSnapshots.length} snapshots → ${deduped.length} records`,
+    message:
+      parseFailures > 0
+        ? `Synced ${allSnapshots.length} snapshots → ${deduped.length} records (${parseFailures} file${parseFailures === 1 ? "" : "s"} failed)`
+        : `Synced ${allSnapshots.length} snapshots → ${deduped.length} records`,
   });
 
   return {
@@ -477,5 +518,6 @@ async function sessionSyncLocked(
     sources: sourceCounts,
     filesScanned,
     dbsScanned,
+    parseFailures,
   };
 }

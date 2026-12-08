@@ -146,7 +146,7 @@ async function resolveJsonlContinuityUnchecked(opts: {
   offset: number;
   anchors: ContinuityAnchor[] | undefined;
 }): Promise<ContinuityDecision> {
-  const { filePath, fileSize, cursorSize, offset, anchors } = opts;
+  const { filePath, fileSize, offset, anchors } = opts;
   const hasAnchors = Array.isArray(anchors) && anchors.length > 0;
 
   if (hasAnchors) {
@@ -162,7 +162,11 @@ async function resolveJsonlContinuityUnchecked(opts: {
     return { action: "skip", reason: "unproven-discontinuity" };
   }
 
-  if (offset === 0 && cursorSize === 0) {
+  // offset === 0 means zero complete records have been consumed into the
+  // queue, including when a first line had no trailing newline on the prior
+  // sync (upstream #709). Requiring cursorSize === 0 here parked every line
+  // of such a file as unproven-discontinuity once the first line terminated.
+  if (offset === 0) {
     return { action: "append", startOffset: 0 };
   }
   return { action: "skip", reason: "unproven-discontinuity" };
