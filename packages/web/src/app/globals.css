@@ -241,3 +241,10 @@
 .scrollbar-hide::-webkit-scrollbar {
   display: none;
 }
+
+/* basalt 3.6.3 renders a matte dialog scrim without a backdrop filter; the
+   dialogs here were designed around a glass mask, so the blur is restored
+   once for every DialogContent overlay. */
+[data-slot="dialog-overlay"] {
+  backdrop-filter: blur(4px);
+}

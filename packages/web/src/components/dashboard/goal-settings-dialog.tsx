@@ -179,7 +179,7 @@ export function GoalSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" onCloseAutoFocus={restoreFocus}>
+      <DialogContent size="sm" showCloseButton={false} onCloseAutoFocus={restoreFocus}>
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-basalt-primary/10 text-basalt-primary">
           <Settings className="h-6 w-6" strokeWidth={1.5} />
         </div>

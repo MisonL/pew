@@ -126,6 +126,16 @@
     decoded into strings.
 
 ### Fixed
+- Reconciled the web dialogs with the Basalt 3.6.3 upgrade the merge
+  brought in. `DialogContent` now renders a built-in X close button at
+  the panel's top corner and drops the scrim's backdrop filter; the
+  built-in X stacked a second close control onto every dialog that
+  already had one and, at 390px, sat over the salary dialog's own X and
+  swallowed its clicks (the L3 case wedged on it until its 600s timeout,
+  twice). All ten `DialogContent` sites now pass
+  `showCloseButton={false}` — every dialog here already carries its own
+  close control — and the glass-mask blur is restored once in
+  `globals.css` for `[data-slot="dialog-overlay"]`.
 - Ported the parts of upstream `4014f49b` (which fixes our filed issues
   #708–#712) that this line still lacked:
   - Fast-skip now also compares ctime and a positive birthtime when the

@@ -52,7 +52,7 @@ function SnapshotAlertInner() {
         if (!open) setDismissed(true);
       }}
     >
-      <DialogContent onCloseAutoFocus={restoreFocus}>
+      <DialogContent showCloseButton={false} onCloseAutoFocus={restoreFocus}>
         <DialogHeader>
           <div className="flex items-center gap-2">
             <div className="flex size-8 items-center justify-center rounded-lg bg-basalt-warning-tint">
