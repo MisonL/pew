@@ -136,6 +136,12 @@
   `showCloseButton={false}` — every dialog here already carries its own
   close control — and the glass-mask blur is restored once in
   `globals.css` for `[data-slot="dialog-overlay"]`.
+- Followed the v3.7.2 request-topology swaps in L3: the dashboard lane
+  now asserts the 24-bucket `/api/usage/hourly-profile` window (same
+  `from`, same `to`) instead of the removed half-hour `/api/usage`
+  download, and the `/sessions` readiness entry waits for
+  `/api/usage/session-profile`, which replaced the half-hour query
+  there.
 - Ported the parts of upstream `4014f49b` (which fixes our filed issues
   #708–#712) that this line still lacked:
   - Fast-skip now also compares ctime and a positive birthtime when the

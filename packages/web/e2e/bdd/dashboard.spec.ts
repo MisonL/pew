@@ -290,7 +290,9 @@ test.describe("Feature: Overview", () => {
       const from = await page.evaluate((month) => new Date(2026, month, 15).toISOString(), startMonth);
       await expect.poll(() => requests.filter((url) => url.searchParams.get("from") === from).length).toBeGreaterThanOrEqual(3);
       const day = requests.find((url) => url.searchParams.get("granularity") === "day" && url.searchParams.get("from") === from);
-      const hourly = requests.find((url) => url.searchParams.get("granularity") === "half-hour" && url.searchParams.get("from") === from);
+      // The insights lane reads the 24-bucket profile instead of downloading a
+      // half-hour usage window; it must still bound the same period.
+      const hourly = requests.find((url) => url.pathname === "/api/usage/hourly-profile" && url.searchParams.get("from") === from);
       expect(day).toBeDefined();
       expect(hourly).toBeDefined();
       expect(day?.searchParams.get("to")).toBe(hourly?.searchParams.get("to"));
