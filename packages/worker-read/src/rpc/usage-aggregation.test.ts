@@ -298,4 +298,66 @@ describe("bounded device aggregation", () => {
       expect(row).not.toHaveProperty("display");
     }
   });
+
+  it("back-fills a missing read/reasoning split from the group basis in display-only mode", () => {
+    const fixture = accountingFixture();
+    // A null read/reasoning split keeps the legacy partition: the group's own
+    // basis supplies the missing side instead of the whole total landing in
+    // uncached input / output.
+    const backfilled = mergeUsageRows(
+      [
+        {
+          device_id: "backfill",
+          input_tokens: 10,
+          cached_input_tokens: 90,
+          output_tokens: 30,
+          reasoning_output_tokens: 5,
+          total_tokens: 135,
+          accounting_json: JSON.stringify({
+            status: "matched",
+            basis: {
+              input_tokens: 10,
+              cached_input_tokens: 90,
+              output_tokens: 30,
+              reasoning_output_tokens: 5,
+              total_tokens: 135,
+            },
+            groups: [
+              {
+                ...fixture.groups[0],
+                basis: {
+                  input_tokens: 10,
+                  cached_input_tokens: 90,
+                  output_tokens: 30,
+                  reasoning_output_tokens: 5,
+                  total_tokens: 135,
+                },
+                counts: {
+                  input_total_tokens: 100,
+                  cache_read_input_tokens: null,
+                  cache_write_input_tokens: null,
+                  cache_write_5m_input_tokens: null,
+                  cache_write_1h_input_tokens: null,
+                  output_total_tokens: 40,
+                  reasoning_output_tokens: null,
+                },
+              },
+            ],
+          }),
+        },
+      ],
+      ["device_id"],
+      false,
+      "display-only",
+    );
+    // read back-fills from the group's cached basis (90), reasoning from its
+    // basis (5); the inclusive output total (40) yields 35 split output.
+    expect(backfilled[0]?.display).toEqual({
+      input_tokens: 10,
+      cached_input_tokens: 90,
+      output_tokens: 35,
+      reasoning_output_tokens: 5,
+      total_tokens: 140,
+    });
+  });
 });

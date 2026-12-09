@@ -307,6 +307,41 @@ describe("GET /api/usage", () => {
       expect(mockDbRead.getUsageTotals).toHaveBeenCalledWith("u1", expect.any(String), expect.any(String), {});
     });
 
+    it("passes summary filters through and keeps the evidence fields when present", async () => {
+      // With evidence checkpoints in range the summary is the aggregate row
+      // itself (it carries evidence_tokens / approximate_tokens); the zeroed
+      // fallback only exists for the plain-counter case above.
+      mockDbRead.getUsageTotals.mockResolvedValueOnce({
+        input_tokens: 100, cached_input_tokens: 0, output_tokens: 50, reasoning_output_tokens: 0,
+        total_tokens: 150, evidence_tokens: 7, approximate_tokens: 3,
+      });
+
+      const res = await GET(makeGetRequest("/api/usage", { summaryOnly: "1", source: "codex", deviceId: "d1" }));
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.summary).toEqual({
+        input_tokens: 100, cached_input_tokens: 0, output_tokens: 50, reasoning_output_tokens: 0,
+        total_tokens: 150, evidence_tokens: 7, approximate_tokens: 3,
+      });
+      expect(mockDbRead.getUsageTotals).toHaveBeenCalledWith("u1", expect.any(String), expect.any(String), { source: "codex", deviceId: "d1" });
+    });
+
+    it("keeps a full-ISO upper bound as-is and a lone from as a derived window", async () => {
+      mockDbRead.getUsageRecords.mockResolvedValue([]);
+
+      const iso = await GET(makeGetRequest("/api/usage", { from: "2026-03-01", to: "2026-03-10T23:59:59Z" }));
+      expect(iso.status).toBe(200);
+      const [, isoFrom, isoTo] = mockDbRead.getUsageRecords.mock.calls.at(-1)!;
+      expect(isoTo).toBe("2026-03-10T23:59:59.000Z");
+      expect(isoFrom).toBe("2026-03-01T00:00:00.000Z");
+
+      // Only `to` inverted against the default from is a derived window, not
+      // a contradiction: no 400.
+      const lone = await GET(makeGetRequest("/api/usage", { to: "2026-03-10" }));
+      expect(lone.status).toBe(200);
+    });
+
     it("should return 500 on D1 error", async () => {
       mockDbRead.getUsageRecords.mockRejectedValueOnce(new Error("D1 down"));
 
