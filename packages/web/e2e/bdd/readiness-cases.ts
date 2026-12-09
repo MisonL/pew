@@ -13,8 +13,8 @@ export const READINESS_PAGES = [
   { route: "/daily-usage", check: "daily", apis: ["/api/usage", "/api/usage/by-device", "/api/pricing"] },
   { route: "/hourly-usage", check: "hourly", apis: ["/api/usage", "/api/usage/by-device#2", "/api/pricing"] },
   // The by-device timeline loads lazily with the "By Device" tab, so a page
-  // load issues only the session and half-hour usage queries.
-  { route: "/sessions", check: "sessions", apis: ["/api/sessions", "/api/usage"] },
+  // load issues only the session and session-profile queries.
+  { route: "/sessions", check: "sessions", apis: ["/api/sessions", "/api/usage/session-profile"] },
   { route: "/manage-devices", check: "manageDevices", apis: ["/api/devices"] },
   { route: "/model-prices", check: "prices", apis: ["/api/pricing/models"] },
   { route: "/settings/general", check: "settings", apis: ["/api/settings"] },
