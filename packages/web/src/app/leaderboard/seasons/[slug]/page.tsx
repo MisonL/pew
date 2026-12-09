@@ -355,12 +355,12 @@ export default function SeasonLeaderboardPage() {
             <div className="mt-2 flex items-center gap-2 flex-wrap">
               <StatusBadge status={data.season.status} />
               {data.season.is_snapshot ? (
-                <Badge variant="secondary">
+                <Badge tone="neutral">
                   <Camera className="h-3 w-3" />
                   Final Results
                 </Badge>
               ) : data.season.status === "active" ? (
-                <Badge variant="success">
+                <Badge tone="success">
                   <Zap className="h-3 w-3" />
                   Live
                 </Badge>
@@ -387,7 +387,7 @@ export default function SeasonLeaderboardPage() {
 
         {/* Error */}
         {error && (
-          <Banner variant="error" description={error} />
+          <Banner tone="danger" description={error} />
         )}
 
         {/* Loading */}

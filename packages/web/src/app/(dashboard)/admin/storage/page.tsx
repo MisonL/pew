@@ -739,7 +739,7 @@ export default function AdminStoragePage() {
 
               {/* Cache error */}
               {cacheError && (
-                <Banner variant="error" size="sm" description={cacheError} className="shrink-0" />
+                <Banner tone="danger" size="sm" description={cacheError} className="shrink-0" />
               )}
 
               {/* Clear All feedback */}

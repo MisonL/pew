@@ -296,7 +296,7 @@ export function UserProfileDialog({
               // season view may be missing instead of letting its absence
               // pass for an answer.
               <Banner
-                variant="error"
+                tone="danger"
                 size="sm"
                 className="mb-4"
                 description={`Could not load season info (${seasonsError}); a season tab may be missing.`}

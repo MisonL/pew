@@ -3,7 +3,7 @@
 # pre-security-release cache (verified once on 22.23.3: it shipped a runtime
 # with CVE-2026-111497, fixed in 22.23.4) ships the vulnerable decoder into an
 # exposed container.
-ARG NODE_VERSION=26.12.1
+ARG NODE_VERSION=26.13.1
 FROM node:${NODE_VERSION}-slim AS base
 
 # Keep Bun for workspace installs/build scripts while pinning every Node.js

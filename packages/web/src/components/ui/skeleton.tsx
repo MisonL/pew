@@ -1,17 +1,16 @@
-import { SkeletonLine } from "@nocoo/basalt/components/skeleton-line";
+import { Skeleton as BasaltSkeleton } from "@nocoo/basalt/components/skeleton";
 import { cn } from "@/lib/utils";
 
 interface SkeletonProps {
   className?: string;
 }
 
-/** Block placeholder. Uses Basalt SkeletonLine shimmer; width comes from className. */
+/** Block placeholder. Uses Basalt skeleton shimmer; width comes from className. */
 export function Skeleton({ className }: SkeletonProps) {
   return (
-    <SkeletonLine
+    <BasaltSkeleton
+      variant="line"
       className={cn("max-w-none", className)}
-      minWidth={100}
-      maxWidth={100}
       style={{ width: undefined }}
     />
   );

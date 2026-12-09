@@ -84,7 +84,7 @@ export function ModelInfoTooltip({ model, className }: Props) {
 
         {error && matches.length === 0 && (
           <Banner
-            variant="error"
+            tone="danger"
             size="sm"
             description={`Failed to load pricing: ${error}`}
           />
@@ -95,7 +95,7 @@ export function ModelInfoTooltip({ model, className }: Props) {
           // hook does not clear data on error), so the rows below may be an
           // older catalogue. Say so instead of presenting them as current.
           <Banner
-            variant="error"
+            tone="danger"
             size="sm"
             description={`Could not refresh pricing (${error}); showing possibly outdated prices.`}
           />

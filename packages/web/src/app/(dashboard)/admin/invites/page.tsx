@@ -55,12 +55,12 @@ function InvitesSkeleton() {
 
 function StatusBadge({ usedBy }: { usedBy: string | null }) {
   if (!usedBy) {
-    return <Badge variant="success">unused</Badge>;
+    return <Badge tone="success">unused</Badge>;
   }
   if (usedBy.startsWith("pending:")) {
-    return <Badge variant="warning">pending</Badge>;
+    return <Badge tone="warning">pending</Badge>;
   }
-  return <Badge variant="secondary">used</Badge>;
+  return <Badge tone="neutral">used</Badge>;
 }
 
 // ---------------------------------------------------------------------------

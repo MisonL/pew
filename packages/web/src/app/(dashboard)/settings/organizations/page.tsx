@@ -235,7 +235,7 @@ export default function OrganizationsPage() {
   if (error) {
     return (
       <div className="max-w-3xl">
-        <Banner variant="error" description={error} />
+        <Banner tone="danger" description={error} />
       </div>
     );
   }
@@ -265,13 +265,13 @@ export default function OrganizationsPage() {
       <section>
         {actionError !== null && (
           <div className="mb-3">
-            <Banner variant="error" size="sm" description={actionError} />
+            <Banner tone="danger" size="sm" description={actionError} />
           </div>
         )}
         {mineFailed && (
           <div className="mb-3">
             <Banner
-              variant="error"
+              tone="danger"
               size="sm"
               description="Could not load your organization memberships, so Join/Leave may be out of date. Reload the page to retry."
             />

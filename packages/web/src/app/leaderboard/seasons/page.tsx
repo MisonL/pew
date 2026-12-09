@@ -172,7 +172,7 @@ export default function SeasonsPage() {
 
         {/* Error */}
         {error && (
-          <Banner variant="error" description={error} />
+          <Banner tone="danger" description={error} />
         )}
 
         {/* Loading */}

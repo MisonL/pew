@@ -1,6 +1,6 @@
 {
   "name": "@nocoo/pew",
-  "version": "3.3.3",
+  "version": "3.4.1",
   "description": "The contribution graph for AI-native developers",
   "type": "module",
   "bin": {
@@ -45,6 +45,6 @@
   },
   "devDependencies": {
     "@pew/core": "workspace:*",
-    "@types/node": "26.6.6"
+    "@types/node": "26.6.11"
   }
 }
