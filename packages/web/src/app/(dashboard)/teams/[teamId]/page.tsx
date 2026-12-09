@@ -90,7 +90,7 @@ function SeasonRow({
             {season.name}
           </p>
           <StatusBadge status={season.status} />
-          {season.is_registered && <Badge variant="info">Registered</Badge>}
+          {season.is_registered && <Badge tone="info">Registered</Badge>}
         </div>
         <p className="mt-0.5 text-xs text-muted-foreground">
           {formatSeasonDate(season.start_date)} – {formatSeasonDate(season.end_date)}
@@ -583,7 +583,7 @@ export default function TeamDetailPage() {
           <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
           Back to Teams
         </Button>
-        <Banner variant="error" title={error ?? "Team not found"} />
+        <Banner tone="danger" title={error ?? "Team not found"} />
       </div>
     );
   }
@@ -609,7 +609,7 @@ export default function TeamDetailPage() {
 
       {/* Message */}
       <MessageBanner message={message} />
-      {error && <Banner variant="error" title={error} />}
+      {error && <Banner tone="danger" title={error} />}
 
       {/* Header */}
       <div className="flex items-start gap-4">

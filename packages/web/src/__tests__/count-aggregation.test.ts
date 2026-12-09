@@ -8,10 +8,23 @@ import { GET as compare } from "@/app/api/admin/usage/compare/route";
 import { GET as devices } from "@/app/api/usage/by-device/route";
 import { getDbRead } from "@/lib/db";
 
-vi.mock("@/lib/db", () => ({ getDbRead: vi.fn() }));
-vi.mock("@/lib/auth-helpers", () => ({ resolveUser: vi.fn(async () => ({ userId: "u1", email: "a@test.invalid" })) }));
-vi.mock("@/lib/admin", () => ({ resolveAdmin: vi.fn(async () => ({ userId: "u1", email: "a@test.invalid" })) }));
-vi.mock("@/lib/load-pricing-map", () => ({ loadPricingMap: vi.fn(async () => ({ models: { test: { input: 0.1, output: 0.2, cached: 0.01 } }, prefixes: [], sourceDefaults: {} })) }));
+vi.mock("@/lib/db", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/db")>();
+  return { ...original, getDbRead: vi.fn() };
+});
+vi.mock("@/lib/auth-helpers", () => ({
+  resolveUser: vi.fn(async () => ({ userId: "u1", email: "a@test.invalid" })),
+}));
+vi.mock("@/lib/admin", () => ({
+  resolveAdmin: vi.fn(async () => ({ userId: "u1", email: "a@test.invalid" })),
+}));
+vi.mock("@/lib/load-pricing-map", () => ({
+  loadPricingMap: vi.fn(async () => ({
+    models: { test: { input: 0.1, output: 0.2, cached: 0.01 } },
+    prefixes: [],
+    sourceDefaults: {},
+  })),
+}));
 
 let db: ReturnType<typeof createMockDbRead>;
 beforeEach(() => {
@@ -34,9 +47,8 @@ describe("Web aggregation of individually safe historical counts", () => {
       db.getAdminStorageStats.mockResolvedValue(records);
       db.getAdminUsersByIds.mockResolvedValue([{ id: "u1" }, { id: "u2" }]);
       db.getAdminUsageComparison.mockResolvedValue(records);
-      db.getDeviceSummary.mockResolvedValue([]);
-      db.getDeviceTimeline.mockResolvedValue([]);
-      db.getDeviceCostDetails.mockResolvedValue([{ ...records[0], output_tokens: counts[1] }]);
+      db.getDeviceUsageBundle.mockResolvedValue({ summary: [],
+        costDetails: [{ ...records[0], output_tokens: counts[1] }], timeline: [] });
       const request = makeGetRequest("/api/fixture", { userIds: "u1,u2" });
       const response = route === "profile" ? await profile(request, { params: Promise.resolve({ slug: "fixture" }) })
         : await ({ usage, sessions, storage, compare, devices } as const)[route](request);

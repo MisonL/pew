@@ -119,7 +119,7 @@ function SetupContent() {
                 onChange={(e) => setConfirm(e.target.value)}
                 className="rounded-xl py-3"
               />
-              {error && <Banner variant="error" size="sm" description={error} />}
+              {error && <Banner tone="danger" size="sm" description={error} />}
               <Button
                 type="submit"
                 variant="secondary"

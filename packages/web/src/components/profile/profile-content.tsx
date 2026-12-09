@@ -236,7 +236,7 @@ export function ProfileContent({
 
       {/* Error state */}
       {error && (
-        <Banner variant="error" className="mb-4" description={error} />
+        <Banner tone="danger" className="mb-4" description={error} />
       )}
 
       {/* Not found state */}

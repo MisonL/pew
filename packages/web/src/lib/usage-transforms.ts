@@ -10,11 +10,12 @@
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-import { isValidSource, type AccountingAnnotation, type Source } from "@pew/core";
+import { isValidSource, type AccountingAnnotation, type LegacyTokenCounts, type Source } from "@pew/core";
 import { accountedTotal, displayCounters } from "./accounting";
 
 export interface UsageRow {
   accounting?: AccountingAnnotation[];
+  display?: LegacyTokenCounts;
   evidence_tokens?: number;
   approximate_tokens?: number;
   source: string;
@@ -167,6 +168,8 @@ export function toModelAggregates(records: UsageRow[]): ModelAggregate[] {
       // Append in place: rebuilding the array per row copies a growing list
       // k times over a model's k rows. The array is this aggregate's own —
       // the first row copied it — so mutating it cannot touch a source row.
+      // A loop, not a spread: push(...r.accounting) overflows the argument
+      // stack once a single row carries a large annotation list.
       if (r.accounting) {
         if (!existing.accounting) existing.accounting = [...r.accounting];
         else for (const annotation of r.accounting) existing.accounting.push(annotation);

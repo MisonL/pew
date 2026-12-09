@@ -369,13 +369,6 @@ export default function RecentPage() {
   const recentFrom = recentWindow.from;
   const recentTo = recentWindow.to;
 
-  const { data, loading: usageLoading, error } = useUsageData({
-    from: recentFrom,
-    to: recentTo,
-    granularity: "half-hour",
-    derived: false,
-  });
-
   // Fetch device timeline with half-hour granularity for the main chart.
   // Only timeline totals and device labels are read here. Pass the exact
   // instants, not their dates: a bare "YYYY-MM-DD" `to` is inclusive and gets
@@ -393,9 +386,6 @@ export default function RecentPage() {
     includeAccounting: false,
   });
 
-  // Wait for both data sources before showing content to avoid double animation
-  const loading = usageLoading || deviceLoading;
-
   // For hourly pattern charts, fetch last 30 days of half-hour data.
   // Exact instants, not bare dates: the API reads a bare `from` as UTC
   // midnight and widens a bare `to` by another UTC day, so at UTC+8 the first
@@ -410,14 +400,29 @@ export default function RecentPage() {
   const patternFrom = patternWindow.from;
   const patternTo = patternWindow.to;
 
-  // The pattern charts rank by accountedTotal(); the server-side projection
-  // returns exactly those numbers, so the annotations (the bulk of a 30-day
-  // half-hour response) never leave the server.
+  // Lightweight 72h half-hour query with accounting powers 72h cost &
+  // UsageInformation; the 30-day pattern query above runs without the raw
+  // annotations (the Worker returns the display split only).
+  const {
+    data: recentUsageData,
+    loading: recentUsageLoading,
+    error: recentError,
+  } = useUsageData({
+    from: recentFrom,
+    to: recentTo,
+    granularity: "half-hour",
+    derived: false,
+  });
+
+  // The pattern charts rank by accountedTotal(); with the annotations dropped
+  // the read Worker still returns the same numbers as a precomputed `display`
+  // split (displayCounters() prefers it), so the bulk of a 30-day half-hour
+  // response never crosses the wire.
   const { data: patternData, loading: patternLoading, error: patternError } = useUsageData({
     from: patternFrom,
     to: patternTo,
     granularity: "half-hour",
-    includeAccounting: "project",
+    includeAccounting: false,
     derived: false,
   });
 
@@ -433,23 +438,32 @@ export default function RecentPage() {
     includeAccounting: false,
   });
 
-  // Pattern charts wait for both data sources to avoid double animation
-  const patternChartsLoading = patternLoading || patternDeviceLoading;
-
-  // Wait for ALL data before showing content to avoid staggered animations
-  const allLoading = loading || patternChartsLoading;
+  const allLoading = recentUsageLoading || patternLoading || deviceLoading || patternDeviceLoading;
 
   const { pricingMap, loading: pricingLoading } = usePricingMap();
 
+  const recentRecords = useMemo(() => {
+    if (!recentUsageData) return [];
+    const fromMs = new Date(recentFrom).getTime();
+    const toMs = new Date(recentTo).getTime();
+    return recentUsageData.records.filter((r) => {
+      const ms = new Date(r.hour_start).getTime();
+      return ms >= fromMs && ms < toMs;
+    });
+  }, [recentUsageData, recentFrom, recentTo]);
+
+  const recentTotalTokens = useMemo(
+    () => recentRecords.reduce((sum, r) => sum + r.total_tokens, 0),
+    [recentRecords],
+  );
+
   const halfHourPoints = useMemo(() => {
-    return data
-      ? toHalfHourPoints(data.records, tzOffset, recentFrom, recentTo)
-      : [];
-  }, [data, tzOffset, recentFrom, recentTo]);
+    return recentUsageData ? toHalfHourPoints(recentRecords, tzOffset, recentFrom, recentTo) : [];
+  }, [recentUsageData, recentRecords, tzOffset, recentFrom, recentTo]);
 
   const dailyGroups = useMemo(
-    () => (data ? groupByDate(data.records, pricingMap, tzOffset) : []),
-    [data, pricingMap, tzOffset],
+    () => (recentUsageData ? groupByDate(recentRecords, pricingMap, tzOffset) : []),
+    [recentUsageData, recentRecords, pricingMap, tzOffset],
   );
 
   // Compute hourly breakdowns from 30-day data
@@ -492,11 +506,11 @@ export default function RecentPage() {
       <PageHeader
         title="Hourly Usage"
         description="Token usage over the last 72 hours."
-        actions={<UsageInformation records={data?.records ?? []} pricingMap={pricingMap} loading={pricingLoading} />}
+        actions={<UsageInformation records={recentRecords} pricingMap={pricingMap} loading={pricingLoading} />}
       />
 
       {/* Error */}
-      <ErrorBanner messagePrefix="Failed to load usage data" error={error} />
+      <ErrorBanner messagePrefix="Failed to load usage data" error={recentError ?? patternError} />
       {/* Each of these feeds a panel of its own; swallowing the failure showed
           "No agent data available" and hid the By Device timeline. */}
       <ErrorBanner messagePrefix="Failed to load 72-hour device timeline" error={recentDeviceError} />
@@ -507,8 +521,8 @@ export default function RecentPage() {
       {allLoading && <RecentSkeleton />}
 
       {/* Content */}
-      {!allLoading && data && (
-        data.summary.total_tokens > 0 ? (
+      {!allLoading && patternData && (
+        recentTotalTokens > 0 ? (
             <div className="grid gap-4 md:gap-6 xl:grid-cols-4">
               {/* Left column: Timeline charts + Detail table (3/4) */}
               <div className="xl:col-span-3 space-y-4 md:space-y-6">
@@ -527,7 +541,7 @@ export default function RecentPage() {
 
                     {/* By Agent */}
                     <TimelineAgentChart
-                      records={data.records}
+                      records={recentRecords}
                       tzOffset={tzOffset}
                       fromISO={recentFrom}
                       toISO={recentTo}
@@ -535,7 +549,7 @@ export default function RecentPage() {
 
                     {/* By Model */}
                     <TimelineModelChart
-                      records={data.records}
+                      records={recentRecords}
                       tzOffset={tzOffset}
                       fromISO={recentFrom}
                       toISO={recentTo}

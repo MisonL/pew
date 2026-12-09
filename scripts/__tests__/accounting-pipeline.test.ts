@@ -119,10 +119,39 @@ describe("accounting annotations through native transaction-shaped SQLite batche
     const r = await seed();
     const costs = [{ units: "9000000000", scale: 10, currency: "USD", kind: "actual", status: "complete", source: "grok" }];
     await send([{ ...r, groups: [{ ...r.groups[0], reported_costs: costs }] }]);
-    for (const method of ["usage.getDeviceSummary", "usage.getDeviceCostDetails", "usage.getDeviceTimeline"] as const) {
-      const response = await handleUsageRpc({ method, userId: "test-user", fromDate: r.hour_start, toDate: "2026-09-02T00:00:00.000Z" }, env.DB);
-      expect(await response.json()).toMatchObject({ result: [{ device_id: r.device_id, input_tokens: 100, cached_input_tokens: 800,
-        accounting: [{ status: "matched", basis: r.basis, groups: [{ reported_costs: [], counts: { cache_write_input_tokens: 90 } }] }] }] });
+    const bundleResponse = await handleUsageRpc(
+      {
+        method: "usage.getDeviceUsageBundle",
+        userId: "test-user",
+        fromDate: r.hour_start,
+        toDate: "2026-09-02T00:00:00.000Z",
+      },
+      env.DB,
+    );
+    const { result: bundle } = await bundleResponse.json();
+    expect(bundle.costDetails).toMatchObject([
+      {
+        device_id: r.device_id,
+        input_tokens: 100,
+        cached_input_tokens: 800,
+        accounting: [
+          {
+            status: "matched",
+            basis: r.basis,
+            groups: [{ reported_costs: [], counts: { cache_write_input_tokens: 90 } }],
+          },
+        ],
+      },
+    ]);
+    for (const rows of [bundle.summary, bundle.timeline]) {
+      expect(rows).toMatchObject([
+        {
+          device_id: r.device_id,
+          input_tokens: 100,
+          cached_input_tokens: 800,
+        },
+      ]);
+      expect(rows[0]).not.toHaveProperty("accounting");
     }
   });
 

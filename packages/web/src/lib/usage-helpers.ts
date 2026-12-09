@@ -176,7 +176,7 @@ export function groupByModel(records: UsageRow[], pricingMap: PricingMap): Model
       existing.inputTokens += display.input_tokens;
       existing.outputTokens += (display.output_tokens + display.reasoning_output_tokens);
       existing.cachedTokens += display.cached_input_tokens;
-      existing.totalTokens += accountedTotal(r);
+      existing.totalTokens += display.total_tokens;
       existing.estimatedCost += cost.totalCost;
     } else {
       byModel.set(r.model, {
@@ -184,7 +184,7 @@ export function groupByModel(records: UsageRow[], pricingMap: PricingMap): Model
         inputTokens: display.input_tokens,
         outputTokens: (display.output_tokens + display.reasoning_output_tokens),
         cachedTokens: display.cached_input_tokens,
-        totalTokens: accountedTotal(r),
+        totalTokens: display.total_tokens,
         estimatedCost: cost.totalCost,
       });
     }
@@ -236,7 +236,7 @@ export function groupByAgent(records: UsageRow[], pricingMap: PricingMap): Agent
         inputTokens += display.input_tokens;
         outputTokens += (display.output_tokens + display.reasoning_output_tokens);
         cachedTokens += display.cached_input_tokens;
-        totalTokens += accountedTotal(r);
+        totalTokens += display.total_tokens;
 
         const cost = estimateUsageCost(r, pricingMap);
         estimatedCost += cost.totalCost;
@@ -246,7 +246,7 @@ export function groupByAgent(records: UsageRow[], pricingMap: PricingMap): Agent
           existing.input += display.input_tokens;
           existing.output += (display.output_tokens + display.reasoning_output_tokens);
           existing.cached += display.cached_input_tokens;
-          existing.total += accountedTotal(r);
+          existing.total += display.total_tokens;
           existing.cost += cost.totalCost;
         } else {
           byModel.set(r.model, {
@@ -254,7 +254,7 @@ export function groupByAgent(records: UsageRow[], pricingMap: PricingMap): Agent
             input: display.input_tokens,
             output: (display.output_tokens + display.reasoning_output_tokens),
             cached: display.cached_input_tokens,
-            total: accountedTotal(r),
+            total: display.total_tokens,
             cost: cost.totalCost,
           });
         }
@@ -308,7 +308,7 @@ export function groupByDate(records: UsageRow[], pricingMap: PricingMap, tzOffse
         inputTokens += display.input_tokens;
         outputTokens += (display.output_tokens + display.reasoning_output_tokens);
         cachedTokens += display.cached_input_tokens;
-        totalTokens += accountedTotal(r);
+        totalTokens += display.total_tokens;
         const c = estimateUsageCost(r, pricingMap);
         cost += c.totalCost;
       }
@@ -365,11 +365,7 @@ export function toLocalDailyBuckets(
   const byDate = new Map<string, LocalDailyBucket>();
 
   for (const r of rows) {
-    // Shift UTC time by tzOffset to get local time
-    const utcMs = new Date(r.hour_start).getTime();
-    const localMs = utcMs - tzOffset * 60_000;
-    const localDate = new Date(localMs);
-    const date = localDate.toISOString().slice(0, 10);
+    const date = toLocalDateStr(r.hour_start, tzOffset);
     const display = displayCounters(r);
 
     const existing = byDate.get(date);
@@ -377,14 +373,14 @@ export function toLocalDailyBuckets(
       existing.inputTokens += display.input_tokens;
       existing.outputTokens += (display.output_tokens + display.reasoning_output_tokens);
       existing.cachedTokens += display.cached_input_tokens;
-      existing.totalTokens += accountedTotal(r);
+      existing.totalTokens += display.total_tokens;
     } else {
       byDate.set(date, {
         date,
         inputTokens: display.input_tokens,
         outputTokens: (display.output_tokens + display.reasoning_output_tokens),
         cachedTokens: display.cached_input_tokens,
-        totalTokens: accountedTotal(r),
+        totalTokens: display.total_tokens,
       });
     }
   }
@@ -424,9 +420,7 @@ export function compareWeekdayWeekend(
   // 2. Also compute per-local-day cost from raw rows
   const costByDate = new Map<string, number>();
   for (const r of rows) {
-    const utcMs = new Date(r.hour_start).getTime();
-    const localMs = utcMs - tzOffset * 60_000;
-    const localDate = new Date(localMs).toISOString().slice(0, 10);
+    const localDate = toLocalDateStr(r.hour_start, tzOffset);
     const cost = estimateUsageCost(r, pricingMap);
     costByDate.set(localDate, (costByDate.get(localDate) ?? 0) + cost.totalCost);
   }
@@ -799,6 +793,60 @@ export interface HourlyWeekdayWeekendPoint {
   weekend: number;
 }
 
+function countWeekdayWeekendDays(dateRange: { from: string; to: string }): {
+  weekdayCount: number;
+  weekendCount: number;
+} {
+  const startMs = new Date(`${dateRange.from}T00:00:00Z`).getTime();
+  const endMs = new Date(`${dateRange.to}T00:00:00Z`).getTime();
+  const DAY_MS = 86_400_000;
+
+  let weekdayCount = 0;
+  let weekendCount = 0;
+
+  for (let ms = startMs; ms <= endMs; ms += DAY_MS) {
+    const dow = new Date(ms).getUTCDay();
+    if (dow === 0 || dow === 6) {
+      weekendCount++;
+    } else {
+      weekdayCount++;
+    }
+  }
+
+  return { weekdayCount, weekendCount };
+}
+
+/**
+ * Build 24-hour weekday/weekend averages from pre-aggregated hourly profile buckets.
+ */
+export function toHourlyWeekdayWeekendFromProfile(
+  buckets: ReadonlyArray<{ hour: number; is_weekend: number; total_tokens: number }>,
+  dateRange: { from: string; to: string },
+): HourlyWeekdayWeekendPoint[] {
+  const hourly: Array<{ weekdayTokens: number; weekendTokens: number }> = [];
+  for (let h = 0; h < 24; h++) {
+    hourly.push({ weekdayTokens: 0, weekendTokens: 0 });
+  }
+
+  for (const b of buckets) {
+    const slot = hourly[b.hour];
+    if (!slot) continue;
+    if (b.is_weekend === 1) {
+      slot.weekendTokens += b.total_tokens;
+    } else {
+      slot.weekdayTokens += b.total_tokens;
+    }
+  }
+
+  const { weekdayCount, weekendCount } = countWeekdayWeekendDays(dateRange);
+
+  return hourly.map((h, hour) => ({
+    hour,
+    weekday: weekdayCount > 0 ? h.weekdayTokens / weekdayCount : 0,
+    weekend: weekendCount > 0 ? h.weekendTokens / weekendCount : 0,
+  }));
+}
+
 /**
  * Compute average hourly token usage split by weekday vs weekend.
  *
@@ -821,22 +869,7 @@ export function toHourlyWeekdayWeekend(
     hourly.push({ weekdayTokens: 0, weekendTokens: 0 });
   }
 
-  // Count days in range for averaging
-  const startMs = new Date(`${dateRange.from}T00:00:00Z`).getTime();
-  const endMs = new Date(`${dateRange.to}T00:00:00Z`).getTime();
-  const DAY_MS = 86_400_000;
-
-  let weekdayCount = 0;
-  let weekendCount = 0;
-
-  for (let ms = startMs; ms <= endMs; ms += DAY_MS) {
-    const dow = new Date(ms).getUTCDay();
-    if (dow === 0 || dow === 6) {
-      weekendCount++;
-    } else {
-      weekdayCount++;
-    }
-  }
+  const { weekdayCount, weekendCount } = countWeekdayWeekendDays(dateRange);
 
   // Accumulate tokens by local hour and weekday/weekend
   for (const r of rows) {

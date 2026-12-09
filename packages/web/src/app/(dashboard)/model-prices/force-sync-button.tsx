@@ -71,14 +71,14 @@ export function ForceSyncButton({ onComplete }: Props) {
       </Button>
       {state.kind === "ok" && (
         <Banner
-          variant="secondary"
+          tone="neutral"
           size="sm"
           description="Prices updated"
         />
       )}
       {state.kind === "partial" && (
         <Banner
-          variant="alert"
+          tone="warning"
           size="sm"
           description="Some prices could not be refreshed"
         />
@@ -88,13 +88,13 @@ export function ForceSyncButton({ onComplete }: Props) {
         // result already published, or a KV read failure — and a single
         // sentence for both misreported the KV case.
         <Banner
-          variant="secondary"
+          tone="neutral"
           size="sm"
           description={state.hint}
         />
       )}
       {state.kind === "error" && (
-        <Banner variant="error" size="sm" description={state.message} />
+        <Banner tone="danger" size="sm" description={state.message} />
       )}
     </span>
   );

@@ -227,7 +227,7 @@ function CreateOrgForm({
         Create Organization
       </h3>
       {error && (
-        <Banner variant="error" size="sm" className="mb-3" description={error} />
+        <Banner tone="danger" size="sm" className="mb-3" description={error} />
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Field label="Name" htmlFor={nameId}>
@@ -324,7 +324,7 @@ function EditOrgRow({
     <tr className="border-b border-border/50">
       <td colSpan={5} className="px-4 py-3">
         {error && (
-          <Banner variant="error" size="sm" className="mb-2" description={error} />
+          <Banner tone="danger" size="sm" className="mb-2" description={error} />
         )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Name" htmlFor={nameId}>

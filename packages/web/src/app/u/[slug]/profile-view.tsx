@@ -130,7 +130,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
           <PewPageHeader />
           <main className="flex-1 py-8">
             <div className="text-center space-y-4">
-              <Banner variant="error" description={`Failed to load profile: ${error}`} />
+              <Banner tone="danger" description={`Failed to load profile: ${error}`} />
               <Link
                 href="/leaderboard"
                 className="inline-flex items-center gap-2 text-sm text-primary hover:underline"
@@ -155,7 +155,7 @@ export function PublicProfileView({ slug }: PublicProfileViewProps) {
 
         <main className="flex-1 py-4 space-y-4 md:space-y-6">
           {error && user && (
-            <Banner variant="error" description={`Could not refresh the profile: ${error}`} />
+            <Banner tone="danger" description={`Could not refresh the profile: ${error}`} />
           )}
           {/* Profile header */}
           {loading && !user ? (

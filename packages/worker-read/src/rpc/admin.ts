@@ -259,11 +259,11 @@ async function handleGetStorageStats(db: D1Database): Promise<Response> {
       COALESCE(tok7.tokens_7d, 0)                AS tokens_7d,
       COALESCE(tok30.tokens_30d, 0)              AS tokens_30d,
       COALESCE(tok.usage_row_count, 0)           AS usage_row_count,
-      COALESCE(sess.session_count, 0)            AS session_count,
-      COALESCE(sess.total_messages, 0)           AS total_messages,
-      COALESCE(sess.total_duration_seconds, 0)   AS total_duration_seconds,
-      COALESCE(tok.first_seen, sess.first_seen)  AS first_seen,
-      COALESCE(tok.last_seen, sess.last_seen)    AS last_seen
+      COALESCE(sess.session_count, 0)           AS session_count,
+      COALESCE(sess.total_messages, 0)          AS total_messages,
+      COALESCE(sess.total_duration_seconds, 0)  AS total_duration_seconds,
+      COALESCE(tok.first_seen, sess.first_seen) AS first_seen,
+      COALESCE(tok.last_seen, sess.last_seen)   AS last_seen
     FROM users u
     LEFT JOIN (
       SELECT user_id, COUNT(*) AS team_count

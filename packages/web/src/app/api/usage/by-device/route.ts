@@ -18,7 +18,7 @@ import { resolveUser } from "@/lib/auth-helpers";
 import { unauthorizedResponse } from "@/lib/api-responses";
 import { jsonResponse } from "@/lib/json-response";
 import { parseBoundedInt } from "@/lib/query-params";
-import { getDbRead } from "@/lib/db";
+import { getDbRead, UserNotFoundError } from "@/lib/db";
 import { loadPricingMap } from "@/lib/load-pricing-map";
 import { dateParamToIso, isBareDate, isDateParam, isInvertedRange } from "@/lib/date-params";
 import { checkAuthenticatedReadRateLimit } from "@/lib/rate-limit";
@@ -61,7 +61,7 @@ function parseDateRange(fromParam: string | null, toParam: string | null) {
 
 export async function GET(request: Request) {
   // 1. Authenticate
-  const authResult = await resolveUser(request);
+  const authResult = await resolveUser(request, { deferDbCheck: true });
   if (!authResult) {
     return unauthorizedResponse();
   }
@@ -83,21 +83,17 @@ export async function GET(request: Request) {
   // an all-time window before compression.
   const includeDetails = url.searchParams.get("includeDetails") !== "0";
   // The accounting annotations are reconciliation evidence: accounting for the
-  // split between billed and legacy counters. On a large all-time window they
-  // ARE the payload — a single device's annotation is 5.4 MB and the timeline's
-  // another 5.4 MB, against 6 KB of actual counters. Three modes:
-  //   (default)  annotations everywhere — /devices' UsageInformation needs the
-  //              per-(device,source,model) ones for its coverage notes
-  //   "details"  only on deviceDetails: devices and timeline lose the 10.8 MB
-  //              nobody reads (labels and totals are all that's consumed)
-  //   "0"        none; the counters come back already projected through
-  //              displayCounters() so a client that skips them still charts the
-  //              same split — /dashboard's breakdown charts pass this
-  // The two modes that drop the per-device annotations have the read Worker
-  // project them, so the evidence never leaves the Worker either (measured:
-  // 140.8 MB of a by-device timeline against a few KB of counters).
+  // split between billed and legacy counters. The read Worker never returns
+  // them for `devices` and `timeline` — those rows always carry the projected
+  // `display` counters instead (measured: 140.8 MB of a by-device timeline
+  // against a few KB of counters nobody reads). Only the deviceDetails
+  // drill-down rows keep the evidence, and `includeAccounting` controls them:
+  //   (default)  annotations on deviceDetails — /devices' UsageInformation
+  //              needs the per-(device,source,model) ones for its coverage notes
+  //   "0"        none; the drill-down counters come back already projected
+  //              through displayCounters() so a client that skips the
+  //              annotations still charts the same split
   const accountingMode = url.searchParams.get("includeAccounting");
-  const includeDeviceAccounting = accountingMode !== "0" && accountingMode !== "details";
   const includeDetailAccounting = accountingMode !== "0";
   const tzOffset = parseBoundedInt(tzOffsetParam, {
     min: -840,
@@ -148,18 +144,19 @@ export async function GET(request: Request) {
   const db = await getDbRead();
 
   try {
-    // Four independent reads. Awaiting them in sequence costs four round
-    // trips where one does, and this route backs the heaviest pages. The
-    // modes that drop the per-device annotations ask the read Worker to
-    // project them: the same function, but the ~11 MB of reconciliation
-    // evidence for an all-time window never leaves the Worker.
-    const projectDeviceAccounting = !includeDeviceAccounting;
-    const [summaryRows, costRows, timelineRows, pricingMap] = await Promise.all([
-      db.getDeviceSummary(userId, fromDate, toDate, { projectAccounting: projectDeviceAccounting }),
-      db.getDeviceCostDetails(userId, fromDate, toDate),
-      db.getDeviceTimeline(userId, fromDate, toDate, { granularity, tzOffset, projectAccounting: projectDeviceAccounting }),
-      loadPricingMap(db),
-    ]);
+    // The read Worker runs the three device queries as one D1 batch; this
+    // route awaits that bundle and the pricing load in parallel. The bundle's
+    // summary and timeline rows arrive display-projected; the cost details
+    // keep their annotations so the drill-down can render them.
+    const [{ summary: summaryRows, costDetails: costRows, timeline: timelineRows }, pricingMap] =
+      await Promise.all([
+        db.getDeviceUsageBundle(userId, fromDate, toDate, {
+          granularity,
+          tzOffset,
+          ...(authResult.deferredVerification && { verifyUserId: userId }),
+        }),
+        loadPricingMap(db),
+      ]);
 
     // 5. Compute estimated_cost per device from cost detail rows
     const costByDevice = new Map<string, { total: number; complete: boolean }>();
@@ -171,45 +168,37 @@ export async function GET(request: Request) {
         complete: (previous?.complete ?? true) && cost.complete });
     }
 
-    // 6. Assemble response. In the modes that drop an annotation the counters
-    // are returned already projected through displayCounters(), so a client
-    // that skips the annotations still charts the same split billed-vs-legacy
-    // partition it would have derived locally — displayCounters() is idempotent
-    // on its own output (a row without annotations projects to itself), so
-    // clients that run it unconditionally are unaffected.
-    const devices = summaryRows.map((row) => {
-      const counters = includeDeviceAccounting ? row : displayCounters(row);
-      return {
-        device_id: row.device_id,
-        alias: row.alias,
-        first_seen: row.first_seen,
-        last_seen: row.last_seen,
-        total_tokens: counters.total_tokens,
-        input_tokens: counters.input_tokens,
-        output_tokens: counters.output_tokens,
-        cached_input_tokens: counters.cached_input_tokens,
-        reasoning_output_tokens: counters.reasoning_output_tokens,
-        estimated_cost: costByDevice.get(row.device_id)?.total ?? 0,
-        estimated_cost_complete: costByDevice.get(row.device_id)?.complete ?? row.total_tokens === 0,
-        ...(row.accounting && includeDeviceAccounting ? { accounting: row.accounting } : {}),
-        sources: row.sources ? row.sources.split(",") : [],
-        models: row.models ? row.models.split(",") : [],
-      };
-    });
+    // 6. Assemble response. The summary and timeline rows arrive display-
+    // projected from the read Worker: the counters are the raw reconciliation
+    // basis and `display` is the disjoint billed-vs-legacy split, passed
+    // through for clients that chart the split without re-deriving it.
+    const devices = summaryRows.map((row) => ({
+      device_id: row.device_id,
+      alias: row.alias,
+      first_seen: row.first_seen,
+      last_seen: row.last_seen,
+      total_tokens: row.total_tokens,
+      input_tokens: row.input_tokens,
+      output_tokens: row.output_tokens,
+      cached_input_tokens: row.cached_input_tokens,
+      reasoning_output_tokens: row.reasoning_output_tokens,
+      estimated_cost: costByDevice.get(row.device_id)?.total ?? 0,
+      estimated_cost_complete: costByDevice.get(row.device_id)?.complete ?? row.total_tokens === 0,
+      ...(row.display ? { display: row.display } : {}),
+      sources: row.sources ? row.sources.split(",") : [],
+      models: row.models ? row.models.split(",") : [],
+    }));
 
-    const timeline = timelineRows.map((row) => {
-      const counters = includeDeviceAccounting ? row : displayCounters(row);
-      return {
-        date: row.date,
-        device_id: row.device_id,
-        total_tokens: counters.total_tokens,
-        input_tokens: counters.input_tokens,
-        output_tokens: counters.output_tokens,
-        cached_input_tokens: counters.cached_input_tokens,
-        reasoning_output_tokens: counters.reasoning_output_tokens ?? 0,
-        ...(row.accounting && includeDeviceAccounting ? { accounting: row.accounting } : {}),
-      };
-    });
+    const timeline = timelineRows.map((row) => ({
+      date: row.date,
+      device_id: row.device_id,
+      total_tokens: row.total_tokens,
+      input_tokens: row.input_tokens,
+      output_tokens: row.output_tokens,
+      cached_input_tokens: row.cached_input_tokens,
+      reasoning_output_tokens: row.reasoning_output_tokens ?? 0,
+      ...(row.display ? { display: row.display } : {}),
+    }));
 
     // 7. Map cost detail rows for client-side drill-down charts. When the
     // annotations are dropped the counters must be projected like `devices`
@@ -234,6 +223,9 @@ export async function GET(request: Request) {
 
     return jsonResponse(request, { devices, timeline, deviceDetails });
   } catch (err) {
+    if (err instanceof UserNotFoundError) {
+      return unauthorizedResponse();
+    }
     console.error("Failed to query by-device usage:", err);
     return NextResponse.json(
       { error: "Failed to query by-device usage data" },

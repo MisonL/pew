@@ -10,6 +10,7 @@ import {
   getMonthRange,
   formatMonth,
   detectPeakHours,
+  detectPeakHoursFromProfile,
   getLocalToday,
   trailingLocalDays,
   trailingHoursWindow,
@@ -18,6 +19,7 @@ import {
   fillDateRange,
   fillTimelineGaps,
   aggregateHourlyTokens,
+  aggregateHourlyTokensFromProfile,
   fmtHour,
 } from "@/lib/date-helpers";
 import type { UsageRow } from "@/hooks/use-usage-data";
@@ -792,5 +794,58 @@ describe("trailingHoursWindow", () => {
     const c = trailingHoursWindow(72, Date.parse("2026-04-10T12:30:00.000Z"));
     expect(c.to).toBe("2026-04-10T12:30:00.000Z");
     expect(c.from).toBe("2026-04-07T12:30:00.000Z");
+  });
+});
+
+describe("detectPeakHoursFromProfile / aggregateHourlyTokensFromProfile", () => {
+  it("handles empty slots", () => {
+    expect(detectPeakHoursFromProfile([])).toEqual([]);
+    const hourly = aggregateHourlyTokensFromProfile([]);
+    expect(hourly).toHaveLength(24);
+    expect(hourly.every((n) => n === 0)).toBe(true);
+  });
+
+  it("ranks top half-hour slots and builds 24-hour histogram", () => {
+    const slots = [
+      {
+        day_of_week: 1,
+        hour: 10,
+        is_half: 0,
+        hour_start: "2026-03-09T10:00:00.000Z",
+        total_tokens: 200,
+      },
+      {
+        day_of_week: 1,
+        hour: 10,
+        is_half: 1,
+        hour_start: "2026-03-09T10:30:00.000Z",
+        total_tokens: 500,
+      },
+      {
+        day_of_week: 5,
+        hour: 21,
+        is_half: 0,
+        hour_start: "2026-03-13T21:00:00.000Z",
+        total_tokens: 350,
+      },
+    ];
+    expect(detectPeakHoursFromProfile(slots, 2)).toEqual([
+      {
+        hourStart: "2026-03-09T10:30:00.000Z",
+        dayOfWeek: "Monday",
+        timeSlot: "10:30 AM – 11:00 AM",
+        totalTokens: 500,
+      },
+      {
+        hourStart: "2026-03-13T21:00:00.000Z",
+        dayOfWeek: "Friday",
+        timeSlot: "9:00 PM – 9:30 PM",
+        totalTokens: 350,
+      },
+    ]);
+    const hourly = aggregateHourlyTokensFromProfile(slots);
+    expect(hourly[10]).toBe(700);
+    expect(hourly[21]).toBe(350);
+    expect(hourly[0]).toBe(0);
   });
 });

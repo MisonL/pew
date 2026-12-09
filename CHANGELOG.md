@@ -3,6 +3,49 @@
 ## Unreleased
 
 ### Changed
+- Merged upstream `main` 84020b00 (99 commits past the previous base,
+  v3.7.0 through v3.7.2) onto this line, adapting the v3.7.2 dependency
+  campaign in one synthesized commit: Next 16.5.0, React 19.3.3,
+  Biome 2.6.10, Vitest 5.1.2, Playwright 1.65.2, wrangler 4.171.0,
+  Node 26.13.1 (Bun stays 1.4.4), and the Basalt 3.6.3 API migration
+  (Banner `tone`, Badge `tone`/`variant`, the skeleton module,
+  DialogContent `md`). The 9-commit performance campaign was ported on
+  top with per-commit conflict resolution:
+  - `usage.getHourlyProfile` (24h weekday/weekend buckets computed in
+    SQL), consolidated growth records, lazy device fetches gated by
+    the active tab, and the O(N^2) accounting spread fix in the web
+    hook, with this line's re-anchored trailing windows and failure
+    visibility kept intact.
+  - `usage.getDeviceUsageBundle`: the three device queries run as one
+    D1 batch; the summary and timeline rows ship the display split
+    as a precomputed `display` object and never carry the per-device
+    annotations (the drill-down rows still do). The route keeps this
+    line's `includeDetails`/`includeAccounting` modes and its
+    re-projected drill-down counters.
+  - Accounting annotations are compacted by pricing equivalence class
+    before leaving the Worker; `includeAccounting: false` now keeps
+    the display split (projected in the Worker) instead of returning
+    bare counters, which supersedes the old dual-shape SQL fast path.
+  - Session user-existence verification is folded into the hot read
+    RPCs (`verifyUserId`), saving one round trip per authenticated
+    read; the session list route still sends no `limit` — upstream
+    re-added `limit: 1000`, which this line had removed after a
+    measured 90% hour under-count on a 5,303-session window.
+  - `usage_totals` view scans eliminated in admin storage stats
+    (already implemented here as a single CTE) and in the seasons
+    RPCs (already implemented here as the shared `season_tokens`
+    CTE).
+  - A seen `cli-upgrade-notice` skips the D1 REST write.
+  - New `usage.getSessionUsageProfile` RPC + `/api/usage/session-profile`
+    route: the sessions page reads one summary row and 24h peak slots
+    instead of a month of half-hour rows.
+- The web keeps answering large JSON bodies identity-encoded with a
+  content ETag (`lib/json-response.ts`); upstream's in-handler
+  `compressedJsonResponse` was not taken. Next 16.5.0's
+  `send-response` layer still strips `content-encoding` from every App
+  Router handler response (round 43's finding, re-verified in the
+  installed package), so an in-handler gzip ships headerless bytes;
+  the TLS edge compresses instead.
 - Round 71 CLI-safety and quality-gate round:
   - Unknown CLI options are rejected instead of silently ignored. `pew
     sync --drp-revoked` used to run the default keep-pending upload path

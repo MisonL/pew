@@ -11,13 +11,16 @@ import { displayCounters } from "./accounting";
 
 /** Project API bases once for device charts; keep billing detail bases intact. */
 export function toDeviceDisplayData(data: ByDeviceResponse): ByDeviceResponse {
-  return { ...data,
-    devices: data.devices.map((d) => {
-      const { accounting: _accounting, ...row } = d;
-      return { ...row, ...displayCounters(d) };
-    }).sort((a, b) => b.total_tokens - a.total_tokens),
+  return {
+    ...data,
+    devices: data.devices
+      .map((d) => {
+        const { accounting: _accounting, display: _display, ...row } = d;
+        return { ...row, ...displayCounters(d) };
+      })
+      .sort((a, b) => b.total_tokens - a.total_tokens),
     timeline: data.timeline.map((d) => {
-      const { accounting: _accounting, ...row } = d;
+      const { accounting: _accounting, display: _display, ...row } = d;
       return { ...row, ...displayCounters(d) };
     }),
   };

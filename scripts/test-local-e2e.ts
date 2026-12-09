@@ -77,15 +77,38 @@ try {
       assert.equal(body.success, true, JSON.stringify(body));
     } } as unknown as D1Database;
   await seedAccountingHistory(testDb, "fixture-user");
-  for (const method of ["usage.get", "usage.getDeviceSummary", "usage.getDeviceCostDetails", "usage.getDeviceTimeline"]) {
+  for (const method of ["usage.get", "usage.getDeviceUsageBundle"]) {
     const response = await fetch(`${local.env.WORKER_READ_URL}/api/rpc`, {
       method: "POST", headers: { Authorization: `Bearer ${local.env.WORKER_READ_SECRET}`, "Content-Type": "application/json" },
       body: JSON.stringify({ method, userId: "fixture-user", fromDate: "2020-01-01", toDate: "2026-01-01", tzOffset: -480, granularity: "day" }),
     });
-    const body = await response.json() as { result: Array<{ total_tokens?: number; input_tokens: number; cached_input_tokens: number; output_tokens: number; reasoning_output_tokens: number }> };
+    type Row = {
+      total_tokens?: number;
+      input_tokens: number;
+      cached_input_tokens: number;
+      output_tokens: number;
+      reasoning_output_tokens: number;
+    };
+    const body = (await response.json()) as {
+      result: Row[] | { summary: Row[]; costDetails: Row[]; timeline: Row[] };
+    };
     assert.equal(response.status, 200, `${method}: ${JSON.stringify(body)}`);
-    const tokens = body.result.reduce((n, row) => n + (row.total_tokens ?? row.input_tokens + row.cached_input_tokens + row.output_tokens + row.reasoning_output_tokens), 0);
-    assert.equal(tokens, HISTORY_ROWS * 940 + 11, method);
+    const datasets = Array.isArray(body.result)
+      ? [body.result]
+      : [body.result.summary, body.result.costDetails, body.result.timeline];
+    for (const rows of datasets) {
+      const tokens = rows.reduce(
+        (n, row) =>
+          n +
+          (row.total_tokens ??
+            row.input_tokens +
+              row.cached_input_tokens +
+              row.output_tokens +
+              row.reasoning_output_tokens),
+        0,
+      );
+      assert.equal(tokens, HISTORY_ROWS * 940 + 11, method);
+    }
   }
   const retired = ["gemini-cli", "kosmos", "omp", "pmstudio", "vscode-copilot", "zcode"];
   for (const source of retired) {

@@ -31,6 +31,8 @@ interface UseDeviceDataOptions {
    * what the device page's coverage notes read.
    */
   includeAccounting?: boolean | "details";
+  /** When false, skip fetching entirely. Defaults to true. */
+  enabled?: boolean;
 }
 
 interface UseDeviceDataResult {
@@ -47,10 +49,11 @@ interface UseDeviceDataResult {
 export function useDeviceData(
   options: UseDeviceDataOptions = {}
 ): UseDeviceDataResult {
-  const { from: fromDate, to: toDate, granularity, includeDetails = true, includeAccounting = true } = options;
+  const { from: fromDate, to: toDate, granularity, includeDetails = true, includeAccounting = true, enabled = true } = options;
   const tzOffset = useTzOffset();
 
   const url = useMemo(() => {
+    if (!enabled) return null;
     const params = new URLSearchParams();
     if (fromDate) params.set("from", fromDate);
     if (toDate) params.set("to", toDate);
@@ -62,9 +65,9 @@ export function useDeviceData(
 
     const qs = params.toString();
     return `/api/usage/by-device${qs ? `?${qs}` : ""}`;
-  }, [fromDate, toDate, granularity, includeDetails, includeAccounting, tzOffset]);
+  }, [fromDate, toDate, granularity, includeDetails, includeAccounting, tzOffset, enabled]);
 
-  const result = useFetchData<ByDeviceResponse>(url);
+  const result = useFetchData<ByDeviceResponse>(url, { enabled });
   const data = useMemo(() => result.data ? toDeviceDisplayData(result.data) : null, [result.data]);
   return { ...result, data };
 }

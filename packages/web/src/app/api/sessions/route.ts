@@ -14,7 +14,8 @@ import { NextResponse } from "next/server";
 import { sumCounts, VALID_SOURCES } from "@pew/core";
 import { resolveUser } from "@/lib/auth-helpers";
 import { jsonResponse } from "@/lib/json-response";
-import { getDbRead } from "@/lib/db";
+import { unauthorizedResponse } from "@/lib/api-responses";
+import { getDbRead, UserNotFoundError } from "@/lib/db";
 import { dateParamToIso, isBareDate, isDateParam, isInvertedRange } from "@/lib/date-params";
 import { checkAuthenticatedReadRateLimit } from "@/lib/rate-limit";
 
@@ -30,9 +31,9 @@ const VALID_KINDS = new Set(["human", "automated"]);
 
 export async function GET(request: Request) {
   // 1. Authenticate
-  const authResult = await resolveUser(request);
+  const authResult = await resolveUser(request, { deferDbCheck: true });
   if (!authResult) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return unauthorizedResponse();
   }
   const userId = authResult.userId;
 
@@ -125,6 +126,10 @@ export async function GET(request: Request) {
     const records = await db.getSessionRecords(userId, fromDate, toDate, {
       ...(sourceFilter && { source: sourceFilter }),
       ...(kindFilter && { kind: kindFilter }),
+      // No limit here: a cap truncates the array the page derives totals and
+      // the working-hours grid from (measured 2026-10-26: a 30-day window with
+      // 5303 sessions reported 1000, under-counting hours by 90%).
+      ...(authResult.deferredVerification && { verifyUserId: userId }),
     });
     const rows = records.map(({ source, kind, started_at, duration_seconds, user_messages,
       assistant_messages, total_messages, model }) => ({ source, kind, started_at, duration_seconds,
@@ -149,10 +154,13 @@ export async function GET(request: Request) {
       },
     );
 
-    // A month of sessions is ~2 MB of JSON; it goes out identity-encoded and
-    // the edge compresses it (see lib/json-response.ts).
+    // A month of sessions is ~2 MB of JSON; it goes out identity-encoded with
+    // a content ETag and the edge compresses it (see lib/json-response.ts).
     return jsonResponse(request, { records: rows, summary });
   } catch (err) {
+    if (err instanceof UserNotFoundError) {
+      return unauthorizedResponse();
+    }
     console.error("Failed to query sessions:", err);
     return NextResponse.json(
       { error: "Failed to query session data" },

@@ -3,16 +3,18 @@ export const READINESS_PAGES = [
   { route: "/login", check: "login", apis: [] },
   { route: "/setup", check: "setup", apis: [] },
   { route: "/privacy", check: "privacy", apis: [] },
-  // Two usage queries, not five: the all-time view derives the year strip, the
-  // week/month comparisons and the forecast from the main day-granularity
-  // response, so only that one and the half-hour insights query are issued.
-  { route: "/dashboard", check: "overview", apis: ["/api/usage#2", "/api/pricing", "/api/usage/by-device", "/api/seasons?status=ended"] },
+  // The all-time view issues one usage query plus the lightweight hourly
+  // profile: the year strip, the week/month comparisons, the forecast and the
+  // weekday/weekend split all derive from the main day-granularity response.
+  { route: "/dashboard", check: "overview", apis: ["/api/usage", "/api/usage/hourly-profile", "/api/pricing", "/api/seasons?status=ended"] },
   { route: "/devices", check: "devices", apis: ["/api/usage/by-device", "/api/usage?deviceId", "/api/pricing"] },
   { route: "/agents", check: "agents", apis: ["/api/usage", "/api/pricing", "/api/pricing/models"] },
   { route: "/models", check: "models", apis: ["/api/usage", "/api/pricing", "/api/pricing/models"] },
   { route: "/daily-usage", check: "daily", apis: ["/api/usage", "/api/usage/by-device", "/api/pricing"] },
-  { route: "/hourly-usage", check: "hourly", apis: ["/api/usage#2", "/api/usage/by-device#2", "/api/pricing"] },
-  { route: "/sessions", check: "sessions", apis: ["/api/sessions", "/api/usage#2", "/api/usage/by-device"] },
+  { route: "/hourly-usage", check: "hourly", apis: ["/api/usage", "/api/usage/by-device#2", "/api/pricing"] },
+  // The by-device timeline loads lazily with the "By Device" tab, so a page
+  // load issues only the session and half-hour usage queries.
+  { route: "/sessions", check: "sessions", apis: ["/api/sessions", "/api/usage"] },
   { route: "/manage-devices", check: "manageDevices", apis: ["/api/devices"] },
   { route: "/model-prices", check: "prices", apis: ["/api/pricing/models"] },
   { route: "/settings/general", check: "settings", apis: ["/api/settings"] },

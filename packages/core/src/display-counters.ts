@@ -14,6 +14,12 @@ export interface AccountedCounts {
   reasoning_output_tokens?: number;
   total_tokens?: number;
   accounting?: AccountingAnnotation[];
+  /**
+   * Precomputed display split, returned by the read Worker when the caller
+   * asked to drop the raw annotations. When present it wins over re-deriving
+   * from `accounting`.
+   */
+  display?: LegacyTokenCounts;
 }
 
 export interface AccountedParts {
@@ -56,6 +62,7 @@ export function accountedParts(r: AccountedCounts): AccountedParts {
  * a caller may project a value that was already projected.
  */
 export function displayCounters(r: AccountedCounts): LegacyTokenCounts {
+  if (r.display) return { ...r.display };
   const p = accountedParts(r); const out = { ...p.remaining };
   for (const g of p.groups) {
     const c = g.counts;

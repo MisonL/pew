@@ -7,7 +7,7 @@ import {
   sourceLabel,
   type UsageRow,
 } from "@/hooks/use-usage-data";
-import { toLocalDailyBuckets, compareWeekdayWeekend, computeMoMGrowth, toSourceTrendPoints, toDominantSourceTimeline, computeWoWGrowth, toHourlyWeekdayWeekend, rankUsageByRecency } from "@/lib/usage-helpers";
+import { toLocalDailyBuckets, compareWeekdayWeekend, computeMoMGrowth, toSourceTrendPoints, toDominantSourceTimeline, computeWoWGrowth, toHourlyWeekdayWeekend, toHourlyWeekdayWeekendFromProfile, rankUsageByRecency } from "@/lib/usage-helpers";
 import { getDefaultPricingMap } from "@/lib/pricing";
 import type { PricingMap } from "@/lib/pricing";
 import { accountingFixture } from "../../../core/src/__test-helpers__/accounting";
@@ -475,6 +475,17 @@ describe("compareWeekdayWeekend", () => {
     expect(result.weekend.totalDays).toBe(1);
     expect(result.weekday.avgTokens).toBe(0);
     expect(result.weekday.totalDays).toBe(0);
+
+    // Bare date-only hour_start values come from day-granularity queries and
+    // must bucket unshifted, even with a non-zero tzOffset.
+    const bareDates = compareWeekdayWeekend(
+      [makeRow({ hour_start: "2026-03-02", total_tokens: 1000 }), makeRow({ hour_start: "2026-03-07", total_tokens: 2000 })],
+      { from: "2026-03-02", to: "2026-03-08" },
+      makePricingMap(),
+      -480,
+    );
+    expect(bareDates.weekday.avgTokens).toBe(200);
+    expect(bareDates.weekend.avgTokens).toBe(1000);
   });
 });
 
@@ -1040,5 +1051,28 @@ describe("default `now` arguments", () => {
     const out = toDominantSourceTimeline(rows);
     expect(out).toHaveLength(1);
     expect(out[0]!.dominantShare).toBe(0);
+  });
+
+  it("builds identical 24-hour averages via toHourlyWeekdayWeekendFromProfile", () => {
+    const empty = toHourlyWeekdayWeekendFromProfile([], { from: "2026-03-07", to: "2026-03-07" });
+    expect(empty).toHaveLength(24);
+    expect(empty[0]).toEqual({ hour: 0, weekday: 0, weekend: 0 });
+
+    const mixed = toHourlyWeekdayWeekendFromProfile(
+      [
+        { hour: 10, is_weekend: 1, total_tokens: 1000 },
+        { hour: 10, is_weekend: 0, total_tokens: 6000 },
+        { hour: 99, is_weekend: 0, total_tokens: 999 },
+      ],
+      { from: "2026-03-07", to: "2026-03-10" },
+    );
+    expect(mixed[10]).toEqual({ hour: 10, weekday: 3000, weekend: 500 });
+    expect(mixed[0]).toEqual({ hour: 0, weekday: 0, weekend: 0 });
+
+    const weekdayOnly = toHourlyWeekdayWeekendFromProfile(
+      [{ hour: 9, is_weekend: 0, total_tokens: 500 }],
+      { from: "2026-03-02", to: "2026-03-02" },
+    );
+    expect(weekdayOnly[9]).toEqual({ hour: 9, weekday: 500, weekend: 0 });
   });
 });

@@ -1,5 +1,12 @@
 import { NextResponse } from "next/server";
 
+// Large JSON responses must NOT gzip in the route handler: Next 16.5.0's
+// send-response layer (dist/server/send-response.js FORBIDDEN_HEADERS) strips
+// `content-encoding` from every App Router handler response, so the client
+// would receive raw gzip bytes with no marker (round-43, verified on a
+// production build). Use lib/json-response.ts instead — it answers identity
+// with a content ETag and leaves compression to the TLS-terminating edge.
+
 /**
  * Standard 401 Unauthorized response for API routes.
  *

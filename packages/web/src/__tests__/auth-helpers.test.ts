@@ -300,4 +300,63 @@ describe("resolveUser", () => {
       expect(db.getUserByApiKey).not.toHaveBeenCalled();
     });
   });
+
+  describe("deferDbCheck", () => {
+    it("skips getUserById and marks session auth as deferredVerification when deferDbCheck is true", async () => {
+      auth.mockResolvedValueOnce({
+        user: { id: "u-defer", email: "defer@example.com" },
+      } as Session);
+
+      const result = await resolveUser(makeRequest(), { deferDbCheck: true });
+
+      expect(result).toEqual({
+        userId: "u-defer",
+        email: "defer@example.com",
+        via: "session",
+        deferredVerification: true,
+      });
+      expect(getDbRead).not.toHaveBeenCalled();
+    });
+
+    it("falls back to API key lookup even when deferDbCheck is true and no session exists", async () => {
+      auth.mockResolvedValueOnce(null);
+      const mockClient = createMockClient();
+      mockClient.getUserByApiKey.mockResolvedValueOnce({
+        id: "u-api-2",
+        email: "api2@example.com",
+      });
+      getDbRead.mockResolvedValueOnce(mockClient);
+
+      const result = await resolveUser(makeRequest("pk_defer_key"), { deferDbCheck: true });
+
+      expect(result).toEqual({
+        userId: "u-api-2",
+        email: "api2@example.com",
+        via: "bearer",
+      });
+      expect(mockClient.getUserByApiKey).toHaveBeenCalledWith("pk_defer_key");
+    });
+
+    it("propagates cliUpgradeNoticeSeenAt when present on user record", async () => {
+      auth.mockResolvedValueOnce({
+        user: { id: "u-seen", email: "seen@example.com" },
+      } as Session);
+      const mockClient = createMockClient();
+      mockClient.getUserById.mockResolvedValueOnce({
+        id: "u-seen",
+        email: "seen@example.com",
+        cli_upgrade_notice_seen_at: "2026-09-18 00:00:00",
+      });
+      getDbRead.mockResolvedValueOnce(mockClient);
+
+      const result = await resolveUser(makeRequest());
+
+      expect(result).toEqual({
+        userId: "u-seen",
+        email: "seen@example.com",
+        via: "session",
+        cliUpgradeNoticeSeenAt: "2026-09-18 00:00:00",
+      });
+    });
+  });
 });

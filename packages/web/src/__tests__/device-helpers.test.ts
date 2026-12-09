@@ -41,34 +41,122 @@ describe("recent device activity", () => {
 });
 
 describe("device accounting display", () => {
-  it.each([null, 70])("counts Hermes reasoning once and preserves the cache partition (read=%s)", (read) => {
-    const record = accountingFixture() as AccountingRecord;
-    const basis = { input_tokens: 10, cached_input_tokens: 90, output_tokens: 30, reasoning_output_tokens: 5, total_tokens: 135 };
-    const group = { ...record.groups[0]!, basis, counts: { input_total_tokens: 100, cache_read_input_tokens: read,
-      cache_write_input_tokens: read === null ? null : 20, cache_write_5m_input_tokens: null, cache_write_1h_input_tokens: null,
-      output_total_tokens: 30, reasoning_output_tokens: 5 } };
-    const detail: DeviceCostDetail = { ...basis, device_id: "test-device", source: "hermes", model: record.model,
-      accounting: [{ status: "matched", basis, groups: [group] }] };
-    const data: ByDeviceResponse = {
-      devices: [{ ...detail, alias: null, first_seen: record.hour_start, last_seen: record.hour_start,
-        estimated_cost: 1, sources: ["hermes"], models: [record.model] }],
-      timeline: [{ ...detail, date: "2026-09-01" }], deviceDetails: [detail],
+  it.each([null, 70])(
+    "counts Hermes reasoning once and preserves the cache partition (read=%s)",
+    (read) => {
+      const record = accountingFixture() as AccountingRecord;
+      const basis = {
+        input_tokens: 10,
+        cached_input_tokens: 90,
+        output_tokens: 30,
+        reasoning_output_tokens: 5,
+        total_tokens: 135,
+      };
+      const group = {
+        ...record.groups[0]!,
+        basis,
+        counts: {
+          input_total_tokens: 100,
+          cache_read_input_tokens: read,
+          cache_write_input_tokens: read === null ? null : 20,
+          cache_write_5m_input_tokens: null,
+          cache_write_1h_input_tokens: null,
+          output_total_tokens: 30,
+          reasoning_output_tokens: 5,
+        },
+      };
+      const detail: DeviceCostDetail = {
+        ...basis,
+        device_id: "test-device",
+        source: "hermes",
+        model: record.model,
+        accounting: [{ status: "matched", basis, groups: [group] }],
+      };
+      const data: ByDeviceResponse = {
+        devices: [
+          {
+            ...detail,
+            alias: null,
+            first_seen: record.hour_start,
+            last_seen: record.hour_start,
+            estimated_cost: 1,
+            sources: ["hermes"],
+            models: [record.model],
+          },
+        ],
+        timeline: [{ ...detail, date: "2026-09-01" }],
+        deviceDetails: [detail],
+      };
+      const display = toDeviceDisplayData(data);
+      const expected = {
+        input_tokens: read === null ? 10 : 30,
+        cached_input_tokens: read ?? 90,
+        output_tokens: 25,
+        reasoning_output_tokens: 5,
+        total_tokens: 130,
+      };
+      expect(display.devices[0]).toMatchObject(expected);
+      expect(display.timeline[0]).toMatchObject(expected);
+      expect(display.devices[0]).not.toHaveProperty("accounting");
+      expect(toDeviceDisplayData(display)).toEqual(display);
+      expect(toDeviceTrendPoints(display.timeline)[0]?.["test-device"]).toBe(130);
+      const doubled = Object.fromEntries(
+        Object.entries(expected).map(([key, value]) => [key, value * 2]),
+      );
+      expect(toDeviceAgentBreakdown([detail, detail])[0]).toMatchObject(doubled);
+      expect(toDeviceModelBreakdown([detail, detail])[0]).toMatchObject(doubled);
+      // Billing and reconciliation still receive the unmodified legacy basis.
+      expect(display.deviceDetails[0]).toBe(detail);
+      expect(data.devices[0]?.total_tokens).toBe(135);
+      expect(data.timeline[0]?.total_tokens).toBe(135);
+    },
+  );
+
+  it("projects precomputed display counters and strips display from devices and timeline", () => {
+    const projected = {
+      input_tokens: 30,
+      cached_input_tokens: 70,
+      output_tokens: 25,
+      reasoning_output_tokens: 5,
+      total_tokens: 130,
     };
-    const display = toDeviceDisplayData(data);
-    const expected = { input_tokens: read === null ? 10 : 30, cached_input_tokens: read ?? 90,
-      output_tokens: 25, reasoning_output_tokens: 5, total_tokens: 130 };
-    expect(display.devices[0]).toMatchObject(expected);
-    expect(display.timeline[0]).toMatchObject(expected);
-    expect(display.devices[0]).not.toHaveProperty("accounting");
-    expect(toDeviceDisplayData(display)).toEqual(display);
-    expect(toDeviceTrendPoints(display.timeline)[0]?.["test-device"]).toBe(130);
-    const doubled = Object.fromEntries(Object.entries(expected).map(([key, value]) => [key, value * 2]));
-    expect(toDeviceAgentBreakdown([detail, detail])[0]).toMatchObject(doubled);
-    expect(toDeviceModelBreakdown([detail, detail])[0]).toMatchObject(doubled);
-    // Billing and reconciliation still receive the unmodified legacy basis.
-    expect(display.deviceDetails[0]).toBe(detail);
-    expect(data.devices[0]?.total_tokens).toBe(135);
-    expect(data.timeline[0]?.total_tokens).toBe(135);
+    const data: ByDeviceResponse = {
+      devices: [
+        {
+          device_id: "d1",
+          alias: null,
+          first_seen: "2026-09-01T00:00:00Z",
+          last_seen: "2026-09-01T01:00:00Z",
+          input_tokens: 10,
+          cached_input_tokens: 90,
+          output_tokens: 30,
+          reasoning_output_tokens: 5,
+          total_tokens: 135,
+          display: projected,
+          estimated_cost: 1,
+          sources: ["hermes"],
+          models: ["m"],
+        },
+      ],
+      timeline: [
+        {
+          date: "2026-09-01",
+          device_id: "d1",
+          input_tokens: 10,
+          cached_input_tokens: 90,
+          output_tokens: 30,
+          reasoning_output_tokens: 5,
+          total_tokens: 135,
+          display: projected,
+        },
+      ],
+      deviceDetails: [],
+    };
+    const out = toDeviceDisplayData(data);
+    expect(out.devices[0]).toMatchObject(projected);
+    expect(out.devices[0]).not.toHaveProperty("display");
+    expect(out.timeline[0]).toMatchObject(projected);
+    expect(out.timeline[0]).not.toHaveProperty("display");
   });
 });
 

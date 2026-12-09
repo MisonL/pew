@@ -267,7 +267,12 @@ test.describe("Feature: Overview", () => {
     const requests: URL[] = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
-      if (url.pathname === "/api/usage" || url.pathname === "/api/usage/by-device") requests.push(url);
+      if (
+        url.pathname === "/api/usage" ||
+        url.pathname === "/api/usage/hourly-profile" ||
+        url.pathname === "/api/usage/by-device"
+      )
+        requests.push(url);
     });
     await page.goto("/dashboard");
     await expect(stat(page, "Cache Hit Rate").getByText("25.0%", { exact: true })).toBeVisible();

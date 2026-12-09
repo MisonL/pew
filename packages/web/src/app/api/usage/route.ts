@@ -18,7 +18,7 @@ import { resolveUser } from "@/lib/auth-helpers";
 import { unauthorizedResponse } from "@/lib/api-responses";
 import { jsonResponse } from "@/lib/json-response";
 import { parseBoundedInt } from "@/lib/query-params";
-import { getDbRead } from "@/lib/db";
+import { getDbRead, UserNotFoundError } from "@/lib/db";
 import { dateParamToIso, isBareDate, isDateParam, isInvertedRange } from "@/lib/date-params";
 import { checkAuthenticatedReadRateLimit } from "@/lib/rate-limit";
 
@@ -34,7 +34,7 @@ const VALID_GRANULARITIES = new Set(["half-hour", "day"]);
 
 export async function GET(request: Request) {
   // 1. Authenticate
-  const authResult = await resolveUser(request);
+  const authResult = await resolveUser(request, { deferDbCheck: true });
   if (!authResult) {
     return unauthorizedResponse();
   }
@@ -181,7 +181,8 @@ export async function GET(request: Request) {
     };
     // In "project" mode the records arrive already projected, so the summary's
     // documented raw basis has to come from its own one-row aggregate rather
-    // than from summing the projected rows.
+    // than from summing the projected rows. The session-auth user check rides
+    // on the records RPC (verifyUserId) instead of a separate users.getById.
     const [records, rawTotals] = await Promise.all([
       db.getUsageRecords(userId, fromDate, toDate, {
         includeReportedCosts: true,
@@ -190,6 +191,7 @@ export async function GET(request: Request) {
         ...filters,
         granularity: granularity as "half-hour" | "day",
         tzOffset,
+        ...(authResult.deferredVerification && { verifyUserId: userId }),
       }),
       projectAccounting ? db.getUsageTotals(userId, fromDate, toDate, filters) : Promise.resolve(null),
     ]);
@@ -251,6 +253,9 @@ export async function GET(request: Request) {
       ? { ...summary, evidence_tokens: evidenceTokens, approximate_tokens: approximateTokens }
       : summary });
   } catch (err) {
+    if (err instanceof UserNotFoundError) {
+      return unauthorizedResponse();
+    }
     console.error("Failed to query usage:", err);
     return NextResponse.json(
       { error: "Failed to query usage data" },

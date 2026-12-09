@@ -6,6 +6,7 @@
  */
 
 import type { LeaderboardFilters, LeaderboardSnapshot } from "@pew/core";
+export { UserNotFoundError } from "./rpc-types";
 import type {
   OrgMemberAdminRow,
   AutoRegisterTeamRow,
@@ -38,9 +39,9 @@ import type {
   AdminStorageUserRow,
   UsageRecordRow,
   UsageTotals,
-  UsageDeviceSummaryRow,
-  UsageCostDetailRow,
-  UsageDeviceTimelineRow,
+  DeviceUsageBundle,
+  HourlyProfileRow,
+  SessionUsageProfile,
   TeamRow,
   TeamDetailRow,
   TeamMemberRow,
@@ -298,6 +299,7 @@ export interface DbRead {
       source?: string;
       kind?: string;
       limit?: number;
+      verifyUserId?: string;
     },
   ): Promise<SessionRecordRow[]>;
 
@@ -333,14 +335,18 @@ export interface DbRead {
     toDate: string,
     options?: {
       includeReportedCosts?: boolean;
-      /** `false` skips the accounting annotations (and the details join) in the read Worker. */
+      /**
+       * `false` drops the annotations from the response but keeps the display
+       * split: the read Worker returns precomputed `display` counters per row.
+       */
       includeAccounting?: boolean;
-      /** `true` keeps the details join but returns counters already projected, without the annotations. */
+      /** `true` overwrites the counters in place with the projected display values instead. */
       projectAccounting?: boolean;
       source?: string;
       deviceId?: string;
       granularity?: "half-hour" | "day";
       tzOffset?: number;
+      verifyUserId?: string;
     },
   ): Promise<UsageRecordRow[]>;
 
@@ -352,35 +358,44 @@ export interface DbRead {
     options?: { source?: string; deviceId?: string },
   ): Promise<UsageTotals>;
 
-  /** Get device summary for by-device usage */
-  getDeviceSummary(
+  /** Get bundle device summary, cost details, and timeline in one round trip */
+  getDeviceUsageBundle(
     userId: string,
     fromDate: string,
     toDate: string,
-    options?: { projectAccounting?: boolean },
-  ): Promise<UsageDeviceSummaryRow[]>;
+    options?: { granularity?: "half-hour" | "day"; tzOffset?: number; projectAccounting?: boolean; verifyUserId?: string },
+  ): Promise<DeviceUsageBundle>;
 
-  /** Get cost details for by-device pricing calculation */
-  getDeviceCostDetails(
+  /** Get 24-hour weekday/weekend token totals */
+  getHourlyProfile(
     userId: string,
     fromDate: string,
     toDate: string,
-  ): Promise<UsageCostDetailRow[]>;
+    options?: {
+      source?: string;
+      deviceId?: string;
+      tzOffset?: number;
+      verifyUserId?: string;
+    },
+  ): Promise<HourlyProfileRow[]>;
 
-  /** Get device timeline for by-device charting */
-  getDeviceTimeline(
+  /** Get aggregated usage summary and local half-hour peak slots for /sessions */
+  getSessionUsageProfile(
     userId: string,
     fromDate: string,
     toDate: string,
-    options?: { granularity?: "half-hour" | "day"; tzOffset?: number; projectAccounting?: boolean },
-  ): Promise<UsageDeviceTimelineRow[]>;
+    options?: {
+      tzOffset?: number;
+      verifyUserId?: string;
+    },
+  ): Promise<SessionUsageProfile>;
 
   // ---------------------------------------------------------------------------
   // Devices domain RPC methods
   // ---------------------------------------------------------------------------
 
   /** List devices with usage stats for a user */
-  listDevices(userId: string): Promise<DeviceRow[]>;
+  listDevices(userId: string, options?: { verifyUserId?: string }): Promise<DeviceRow[]>;
 
   /** Check if a device exists for user (in usage_totals or device_aliases) */
   checkDeviceExists(userId: string, deviceId: string): Promise<boolean>;

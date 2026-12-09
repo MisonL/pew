@@ -7,11 +7,15 @@ import { accountingFixture } from "../../../core/src/__test-helpers__/accounting
 import { displayCounters } from "@/lib/accounting";
 
 // Mock DB
-vi.mock("@/lib/db", () => ({
-  getDbRead: vi.fn(),
-  getDbWrite: vi.fn(),
-  resetDb: vi.fn(),
-}));
+vi.mock("@/lib/db", async (importOriginal) => {
+  const original = await importOriginal<typeof dbModule>();
+  return {
+    ...original,
+    getDbRead: vi.fn(),
+    getDbWrite: vi.fn(),
+    resetDb: vi.fn(),
+  };
+});
 
 // Mock resolveUser
 vi.mock("@/lib/auth-helpers", () => ({
@@ -252,7 +256,8 @@ describe("GET /api/usage", () => {
       expect(lean.records[0].accounting).toBeUndefined();
       const counters = ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"] as const;
       for (const field of counters) expect(lean.records[0][field]).toBe(full.records[0][field]);
-      // The read Worker is told to skip the details join outright.
+      // The modes go through the read Worker: plain opt-out drops the
+      // annotations (the display split still comes back precomputed).
       expect(mockDbRead.getUsageRecords.mock.calls[1]?.[3]).toMatchObject({ includeAccounting: false });
       expect(mockDbRead.getUsageRecords.mock.calls[0]?.[3]).not.toHaveProperty("includeAccounting");
       // The summary stays the raw legacy reconciliation basis in both modes.
@@ -312,12 +317,66 @@ describe("GET /api/usage", () => {
       expect(mockDbRead.getUsageTotals).toHaveBeenCalledWith("u1", expect.any(String), expect.any(String), {});
     });
 
+    it("passes summary filters through and keeps the evidence fields when present", async () => {
+      // With evidence checkpoints in range the summary is the aggregate row
+      // itself (it carries evidence_tokens / approximate_tokens); the zeroed
+      // fallback only exists for the plain-counter case above.
+      mockDbRead.getUsageTotals.mockResolvedValueOnce({
+        input_tokens: 100, cached_input_tokens: 0, output_tokens: 50, reasoning_output_tokens: 0,
+        total_tokens: 150, evidence_tokens: 7, approximate_tokens: 3,
+      });
+
+      const res = await GET(makeGetRequest("/api/usage", { summaryOnly: "1", source: "codex", deviceId: "d1" }));
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.summary).toEqual({
+        input_tokens: 100, cached_input_tokens: 0, output_tokens: 50, reasoning_output_tokens: 0,
+        total_tokens: 150, evidence_tokens: 7, approximate_tokens: 3,
+      });
+      expect(mockDbRead.getUsageTotals).toHaveBeenCalledWith("u1", expect.any(String), expect.any(String), { source: "codex", deviceId: "d1" });
+    });
+
+    it("keeps a full-ISO upper bound as-is and a lone from as a derived window", async () => {
+      mockDbRead.getUsageRecords.mockResolvedValue([]);
+
+      const iso = await GET(makeGetRequest("/api/usage", { from: "2026-03-01", to: "2026-03-10T23:59:59Z" }));
+      expect(iso.status).toBe(200);
+      const [, isoFrom, isoTo] = mockDbRead.getUsageRecords.mock.calls.at(-1)!;
+      expect(isoTo).toBe("2026-03-10T23:59:59.000Z");
+      expect(isoFrom).toBe("2026-03-01T00:00:00.000Z");
+
+      // Only `to` inverted against the default from is a derived window, not
+      // a contradiction: no 400.
+      const lone = await GET(makeGetRequest("/api/usage", { to: "2026-03-10" }));
+      expect(lone.status).toBe(200);
+    });
+
     it("should return 500 on D1 error", async () => {
       mockDbRead.getUsageRecords.mockRejectedValueOnce(new Error("D1 down"));
 
       const res = await GET(makeGetRequest("/api/usage"));
 
       expect(res.status).toBe(500);
+    });
+
+    it("should return 401 when worker reports UserNotFoundError", async () => {
+      vi.mocked(resolveUser).mockResolvedValueOnce({
+        userId: "u1",
+        email: "test@example.com",
+        deferredVerification: true,
+      });
+      mockDbRead.getUsageRecords.mockRejectedValueOnce(new dbModule.UserNotFoundError());
+
+      const res = await GET(makeGetRequest("/api/usage"));
+
+      expect(res.status).toBe(401);
+      expect(mockDbRead.getUsageRecords).toHaveBeenCalledWith(
+        "u1",
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ verifyUserId: "u1" }),
+      );
     });
   });
 });
